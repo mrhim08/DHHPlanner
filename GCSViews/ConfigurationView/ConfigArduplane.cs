@@ -18,10 +18,14 @@ namespace MissionPlanner.GCSViews.ConfigurationView
         private static readonly Hashtable tooltips = new Hashtable();
         private readonly Hashtable changes = new Hashtable();
         internal bool startup = true;
+        private readonly TuningLayout tuning;
 
         public ConfigArduplane()
         {
             InitializeComponent();
+            TuningLayout.StyleWrite(BUT_writePIDS);
+            BUT_refreshpart.Text = "Refresh";
+            tuning = TuningLayout.Apply(this, new Control[] {BUT_writePIDS, BUT_refreshpart, BUT_rerequestparams}, null);
         }
 
         public void Activate()
@@ -56,6 +60,8 @@ namespace MissionPlanner.GCSViews.ConfigurationView
             LIM_PITCH_MIN.setup(0, 0, 1, 1, "PTCH_LIM_MIN_DEG", MainV2.comPort.MAV.param);
             LIM_PITCH_MAX.setup(0, 0, 1, 1, "PTCH_LIM_MAX_DEG", MainV2.comPort.MAV.param);
             LIM_ROLL_CD.setup(0, 0, 1, 1, "ROLL_LIMIT_DEG", MainV2.comPort.MAV.param);
+            // the range and step are the metadata's when it has them
+            PTCH_TRIM_DEG.setup(-45, 45, 1, 0.1f, "PTCH_TRIM_DEG", MainV2.comPort.MAV.param);
 
             KFF_PTCH2THR.setup(0, 0, 1, 0, new string[] { "KFF_THR2PTCH","KFF_PTCH2THR"}, MainV2.comPort.MAV.param);
             KFF_RDDRMIX.setup(0, 0, 1, 0, "KFF_RDDRMIX", MainV2.comPort.MAV.param);
@@ -103,22 +109,23 @@ namespace MissionPlanner.GCSViews.ConfigurationView
 
             startup = false;
 
+            // only the parameters this vehicle has
+            tuning.ShowPresent(MainV2.comPort.MAV.param);
+
             // Add tooltips asynchronously to prevent UI freeze
             var firmwareStr = MainV2.comPort.MAV.cs.firmware.ToString();
             var controlsToProcess = new System.Collections.Generic.List<(Control control, string paramName)>();
 
-            foreach (Control control1 in Controls)
+            // the inputs sit in tables in the groups (TuningLayout)
+            foreach (var control2 in TuningLayout.Descendants(this))
             {
-                foreach (Control control2 in control1.Controls)
+                if (control2 is MavlinkNumericUpDown nud)
                 {
-                    if (control2 is MavlinkNumericUpDown nud)
-                    {
-                        controlsToProcess.Add((control2, nud.ParamName));
-                    }
-                    else if (control2 is MavlinkComboBox cmb)
-                    {
-                        controlsToProcess.Add((control2, cmb.ParamName));
-                    }
+                    controlsToProcess.Add((control2, nud.ParamName));
+                }
+                else if (control2 is MavlinkComboBox cmb)
+                {
+                    controlsToProcess.Add((control2, cmb.ParamName));
                 }
             }
 

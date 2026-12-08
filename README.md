@@ -6,7 +6,7 @@ DHHPlanner is the ground control station of DHH RC Lab. It is based on [TitanPla
 
 ## Enhancements
 
-Inherited from TitanPlanner: considerable UI/UX upgrades, a reworked HUD, a real-time 3D map with vehicle rendering (and ADSB), an overhauled parameter editor and tab layout, a Betaflight-style motor setup, USB auto-connect, offline map packs for air-gapped planning, and dozens of large improvements throughout the app.
+Inherited from TitanPlanner: considerable UI/UX upgrades, a reworked HUD, a real-time 3D map with vehicle rendering (and ADSB), an overhauled parameter editor and tab layout, a Betaflight-style motor setup, USB auto-connect, offline map packs for air-gapped planning, a one-click fixed wing autoland sequence, several aircraft flown from one ground station with a stacked orbit command, and dozens of large improvements throughout the app.
 
 **See [CHANGES.md](CHANGES.md) for the full list of features and fixes added in this fork.**
 

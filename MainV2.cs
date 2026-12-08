@@ -783,8 +783,28 @@ namespace MissionPlanner
             _connectionControl = toolStripConnectionControl.ConnectionControl;
             _connectionControl.CMB_baudrate.TextChanged += this.CMB_baudrate_TextChanged;
             _connectionControl.CMB_serialport.SelectedIndexChanged += this.CMB_serialport_SelectedIndexChanged;
-            _connectionControl.CMB_serialport.Click += this.CMB_serialport_Click;
+            _connectionControl.CMB_serialport.DropDown += this.CMB_serialport_DropDown;
+            _connectionControl.CMB_serialport.DropDownClosed += this.CMB_serialport_DropDownClosed;
             _connectionControl.cmb_sysid.Click += cmb_sysid_Click;
+
+            // a port plugged in or out shows in the list: read within half a second of the device's notifications,
+            // once however many come. Arrival and removal only: COM ports are broadcast, and WndProc registers for USB
+            // devices (WinUSB's among them), where DBT_DEVNODES_CHANGED comes for any device at all
+            _serialportsSettle = new System.Windows.Forms.Timer {Interval = 500};
+            _serialportsSettle.Tick += (settleSender, settleArgs) =>
+            {
+                _serialportsSettle.Stop();
+                RefreshSerialportList();
+            };
+            DeviceChanged += deviceChange =>
+            {
+                if (deviceChange == WM_DEVICECHANGE_enum.DBT_DEVICEARRIVAL ||
+                    deviceChange == WM_DEVICECHANGE_enum.DBT_DEVICEREMOVECOMPLETE)
+                {
+                    if (!_serialportsSettle.Enabled)
+                        _serialportsSettle.Start();
+                }
+            };
 
             _connectionControl.ShowLinkStats += (sender, e) => ShowConnectionStatsForm();
             srtm.datadirectory = $"{Settings.GetDataDirectory()}srtm";
@@ -826,6 +846,9 @@ namespace MissionPlanner
                 _connectionControl.CMB_baudrate.SelectedIndex = 8;
                 _connectionControl.CMB_serialport.SelectedIndex = 0;
             }
+
+            // the ports' names, for the list to draw them with, looked up off this thread
+            RefreshSerialportList();
             // ** Done
 
             splash?.Refresh();
@@ -1161,6 +1184,9 @@ namespace MissionPlanner
             MenuArduPilot.Image = new Bitmap(Properties.Resources._0d92fed790a3a70170e61a86db103f399a595c70,
                 (int) (200), 31);
             MenuArduPilot.Width = MenuArduPilot.Image.Width;
+            // as tall as the bar, as the screens' buttons are, so its highlight fills it top to bottom
+            MenuArduPilot.Height = MainMenu.DisplayRectangle.Height;
+            MainMenu.SizeChanged += (s, e) => MenuArduPilot.Height = MainMenu.DisplayRectangle.Height;
 
             if (Program.Logo2 != null)
                 MenuArduPilot.Image = Program.Logo2;
@@ -1189,6 +1215,14 @@ namespace MissionPlanner
             CustomWarning.defaultsrc = MainV2.comPort.MAV.cs;
 
             MissionPlanner.Controls.PreFlight.CheckListItem.defaultsrc = MainV2.comPort.MAV.cs;
+
+            // the vehicle selected goes to the front of the background parameter downloads, unless Ctrl skips its
+            // parameters. This is raised for the system id and again for the component id, so the pair may not be a
+            // vehicle yet.
+            if (Control.ModifierKeys != Keys.Control &&
+                MainV2.comPort.MAVlist.Contains(MainV2.comPort.sysidcurrent, (byte) MainV2.comPort.compidcurrent, false))
+                VehicleParamLoader.Instance.Prioritise(MainV2.comPort, MainV2.comPort.sysidcurrent,
+                    (byte) MainV2.comPort.compidcurrent);
 
             // when uploading a firmware we dont want to reload this screen.
             if (instance.MyView.current.Control != null &&
@@ -1367,36 +1401,212 @@ namespace MissionPlanner
             ThemeManager.ApplyThemeTo(this.connectionStatsForm);
         }
 
-        private void CMB_serialport_Click(object sender, EventArgs e)
+        private void CMB_serialport_DropDown(object sender, EventArgs e)
         {
-            string oldport = _connectionControl.CMB_serialport.Text;
-            PopulateSerialportList();
-            if (_connectionControl.CMB_serialport.Items.Contains(oldport))
-                _connectionControl.CMB_serialport.Text = oldport;
+            // as it opens, a fresh read: the list takes what it finds while still open
+            RefreshSerialportList();
         }
 
+        private void CMB_serialport_DropDownClosed(object sender, EventArgs e)
+        {
+            // once the pick has gone through, a fresh read for the next time it opens
+            BeginInvoke((Action) RefreshSerialportList);
+        }
+
+        // whether a read of the serial ports is running (1), and whether one was asked for since it began
+        private int _serialportsReading;
+        private volatile bool _serialportsAgain;
+
+        // the read a device's notifications set off
+        private System.Windows.Forms.Timer _serialportsSettle;
+
+        /// <summary>The port list, read on this thread: at startup, before the window shows.</summary>
         private void PopulateSerialportList()
         {
-            _connectionControl.CMB_serialport.Items.Clear();
+            ShowSerialports(ReadSerialports());
+        }
 
-            _connectionControl.CMB_serialport.Items.Add("AUTO");
+        /// <summary>
+        /// The serial ports, null if they couldn't be read; their names are looked up apart
+        /// (<see cref="LookUpSerialportNames"/>). The registry read and the WinUSB and Bluetooth enumerations behind
+        /// GetPortNames are slow enough to keep off the UI thread as well.
+        /// </summary>
+        private static string[] ReadSerialports()
+        {
+            string[] ports;
             try
             {
-                _connectionControl.CMB_serialport.Items.AddRange(SerialPort.GetPortNames());
+                ports = SerialPort.GetPortNames();
             }
             catch (Exception ex)
             {
                 log.Error("Failed to populate serial port dropdown.", ex);
+                return null;
             }
 
-            _connectionControl.CMB_serialport.Items.Add("TCP");
-            _connectionControl.CMB_serialport.Items.Add("UDP");
-            _connectionControl.CMB_serialport.Items.Add("UDPCl");
-            _connectionControl.CMB_serialport.Items.Add("WS");
+            return ports;
+        }
 
-            foreach (var item in ExtraConnectionList)
+        // how long a read off the UI thread waits for a port's name: WMI's first lookup can take a few seconds
+        private const int SerialportNameWaitMs = 5000;
+
+        /// <summary>
+        /// Looks up the names of the ports the list doesn't have one for (WMI), forgetting those of ports gone, so a
+        /// device later given the same port is looked up again. True if it found a name.
+        /// </summary>
+        private static bool LookUpSerialportNames(string[] ports)
+        {
+            if (MONO || ports == null)
+                return false;
+
+            SerialPort.ForgetNamesExcept(ports);
+
+            var found = false;
+            foreach (var port in ports)
             {
-                _connectionControl.CMB_serialport.Items.Add(item.Label);
+                if (SerialPort.GetCachedNiceName(port) != "")
+                    continue;
+                if (SerialPort.GetNiceName(port, SerialportNameWaitMs) != "")
+                    found = true;
+            }
+
+            return found;
+        }
+
+        /// <summary>
+        /// Reads the serial ports on a pool thread and shows them in the list if that changes it, then looks up the
+        /// names it hasn't got and draws them. Asked again while a read runs, it reads once more when that one is done,
+        /// so the list ends up with the newest.
+        /// </summary>
+        public void RefreshSerialportList()
+        {
+            _serialportsAgain = true;
+            if (Interlocked.CompareExchange(ref _serialportsReading, 1, 0) != 0)
+                return;
+
+            Task.Run(() =>
+            {
+                try
+                {
+                    while (_serialportsAgain)
+                    {
+                        _serialportsAgain = false;
+                        // the ports straight away, with the names known so far; then the names still to look up
+                        var ports = ReadSerialports();
+                        if (ports == null)
+                            continue;
+                        PostSerialports(ports);
+                        if (LookUpSerialportNames(ports))
+                            PostSerialports(ports);
+                    }
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _serialportsReading, 0);
+                }
+
+                // asked for after the last read began, and turned away before the flag was cleared
+                if (_serialportsAgain)
+                    RefreshSerialportList();
+            });
+        }
+
+        private void PostSerialports(string[] ports)
+        {
+            try
+            {
+                if (IsHandleCreated && !IsDisposed)
+                    BeginInvoke((Action) (() => ShowSerialports(ports)));
+            }
+            catch (InvalidOperationException)
+            {
+                // the window is closing
+            }
+        }
+
+        /// <summary>
+        /// The list: AUTO, <paramref name="ports"/>, the network links and the extra connections, changed only if
+        /// that changes it. What is picked stays picked, without counting as a new pick: a port unplugged while
+        /// picked stays in the list until something else is (connecting to it says it is gone). A list that is open
+        /// takes the ports that came and loses those that went where they are, without moving the pick.
+        /// </summary>
+        private void ShowSerialports(string[] ports)
+        {
+            var combo = _connectionControl.CMB_serialport;
+            if (IsDisposed || combo.IsDisposed)
+                return;
+
+            var items = new List<string> {"AUTO"};
+            if (ports != null)
+                items.AddRange(ports);
+            int afterPorts = items.Count;
+            items.AddRange(new[] {"TCP", "UDP", "UDPCl", "WS"});
+            items.AddRange(ExtraConnectionList.Select(a => a.Label).Where(label => !string.IsNullOrEmpty(label)));
+
+            var picked = combo.SelectedItem?.ToString();
+            if (!string.IsNullOrEmpty(picked) && !items.Contains(picked))
+                items.Insert(afterPorts, picked);
+
+            // names may have come in with this read: the box's, and the list's when it is open
+            combo.Invalidate();
+            if (combo.DroppedDown)
+                _connectionControl.RedrawPortList();
+
+            if (items.SequenceEqual(combo.Items.Cast<object>().Select(a => a?.ToString())))
+                return;
+
+            combo.SelectedIndexChanged -= CMB_serialport_SelectedIndexChanged;
+            try
+            {
+                if (combo.DroppedDown)
+                {
+                    // open: in place, so the rows that stay stay put under the pointer
+                    UpdateOpenSerialports(combo, items);
+                }
+                else
+                {
+                    combo.BeginUpdate();
+                    try
+                    {
+                        combo.Items.Clear();
+                        combo.Items.AddRange(items.Cast<object>().ToArray());
+                    }
+                    finally
+                    {
+                        combo.EndUpdate();
+                    }
+                }
+
+                if (!string.IsNullOrEmpty(picked) && combo.SelectedIndex != items.IndexOf(picked))
+                    combo.SelectedIndex = items.IndexOf(picked);
+            }
+            finally
+            {
+                combo.SelectedIndexChanged += CMB_serialport_SelectedIndexChanged;
+            }
+        }
+
+        /// <summary>
+        /// An open list made <paramref name="items"/>: the rows gone taken out and the new ones put in where they
+        /// belong, or, if the order differs otherwise, the whole list again.
+        /// </summary>
+        private static void UpdateOpenSerialports(ComboBox combo, List<string> items)
+        {
+            for (int i = combo.Items.Count - 1; i >= 0; i--)
+                if (!items.Contains(combo.Items[i]?.ToString()))
+                    combo.Items.RemoveAt(i);
+
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (i < combo.Items.Count && combo.Items[i]?.ToString() == items[i])
+                    continue;
+                combo.Items.Insert(i, items[i]);
+            }
+
+            if (!items.SequenceEqual(combo.Items.Cast<object>().Select(a => a?.ToString())))
+            {
+                combo.Items.Clear();
+                combo.Items.AddRange(items.Cast<object>().ToArray());
             }
         }
 
@@ -1484,6 +1694,9 @@ namespace MissionPlanner
         {
             log.Info("We are disconnecting");
 
+            // the background parameter downloads of this link's vehicles stop with it
+            VehicleParamLoader.Instance.Reset(comPort);
+
             // Reset auto-connect flag so it can try again on next plug-in
             _usbAutoConnect?.ResetState();
 
@@ -1547,6 +1760,9 @@ namespace MissionPlanner
         {
             bool skipconnectcheck = false;
             log.Info($"We are connecting to {portname} {baud}");
+
+            // nothing of this link is downloaded in the background until the connect has its own vehicle
+            VehicleParamLoader.Instance.Reset(comPort);
             switch (portname)
             {
                 case "preset":
@@ -1766,17 +1982,24 @@ namespace MissionPlanner
                     {
                         if (Settings.Instance.GetBoolean("Params_BG", false))
                         {
+                            // so the loader of the link's other vehicles doesn't download this one as well
+                            var loadingmav = comPort.MAV;
+                            VehicleParamLoader.Instance.ExternalStarted(comPort, loadingmav);
                             Task.Run(() =>
                             {
                                 try
                                 {
-                                    comPort.getParamListMavftp(comPort.MAV.sysid, comPort.MAV.compid);
+                                    comPort.getParamListMavftp(loadingmav.sysid, loadingmav.compid);
                                     // pages showing params reload on this, as after a getParamList
                                     this.BeginInvokeIfRequired(() => comPort.OnParamListChanged());
                                 }
                                 catch
                                 {
 
+                                }
+                                finally
+                                {
+                                    VehicleParamLoader.Instance.ExternalFinished(comPort, loadingmav);
                                 }
                             });
                         }
@@ -1786,6 +2009,10 @@ namespace MissionPlanner
                         }
                     }
                 }
+
+                // the link's other vehicles get their parameters in the background, so switching to one is instant
+                if (getparams)
+                    VehicleParamLoader.Instance.PortReady(comPort);
 
                 // check for newer firmware
                 if (showui)
@@ -2684,7 +2911,12 @@ namespace MissionPlanner
                 DateTime minnextrun = DateTime.Now.AddMilliseconds(1000);
                 try
                 {
-                    foreach (var plugin in Plugin.PluginLoader.Plugins.ToArray())
+                    // under the loader's lock: plugins are added as they load, after this thread starts
+                    Plugin.Plugin[] running;
+                    lock (Plugin.PluginLoader.Plugins)
+                        running = Plugin.PluginLoader.Plugins.ToArray();
+
+                    foreach (var plugin in running)
                     {
                         if (!nextrun.ContainsKey(plugin))
                             nextrun[plugin] = DateTime.MinValue;
@@ -3397,6 +3629,136 @@ namespace MissionPlanner
         }
 
 
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+        private const int DWMWA_CLOAK = 13;
+
+        // whether the window is on screen yet (Reveal); until then it is cloaked
+        private bool _revealed;
+
+        // reveals the window whatever becomes of the startup
+        private System.Windows.Forms.Timer _revealFallback;
+
+        // whether the plugins load after the window appears (not with Shift held)
+        private bool _loadPlugins;
+
+        /// <summary>
+        /// Keeps the window off the screen (DWM's cloak: it is shown and paints as usual, unseen) from its creation
+        /// until it has been built and painted. A form that starts maximized is put on screen before its OnLoad runs,
+        /// which otherwise builds the screens, the HUD and the menu in view.
+        /// </summary>
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+
+            if (_revealed || MONO)
+                return;
+
+            SetCloaked(true);
+            _revealFallback = new System.Windows.Forms.Timer {Interval = 10000};
+            _revealFallback.Tick += (s, a) => Reveal();
+            _revealFallback.Start();
+        }
+
+        private void SetCloaked(bool cloaked)
+        {
+            try
+            {
+                int value = cloaked ? 1 : 0;
+                DwmSetWindowAttribute(Handle, DWMWA_CLOAK, ref value, sizeof(int));
+            }
+            catch
+            {
+                // no DWM cloaking (before Windows 8): the window shows as it builds
+            }
+        }
+
+        /// <summary>Puts the window on screen, in place of the splash.</summary>
+        private void Reveal()
+        {
+            if (_revealed)
+                return;
+            _revealed = true;
+
+            _revealFallback?.Stop();
+            _revealFallback?.Dispose();
+            _revealFallback = null;
+
+            SetCloaked(false);
+            ComeToFront();
+            Program.Splash?.Close();
+        }
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy,
+            uint flags);
+
+        /// <summary>
+        /// Takes the focus while the splash still has it, so its closing has nothing to hand on: Windows gives the
+        /// focus of a closing window to the next one down, which can be another program's, and that one then covers
+        /// this. If the focus went to another program while starting (Windows then keeps it there, flashing the
+        /// taskbar button), the window still goes on top of it.
+        /// </summary>
+        private void ComeToFront()
+        {
+            Activate();
+            if (TopMost || GetForegroundWindow() == Handle)
+                return;
+
+            // on top of the topmost windows and back down: the top of the others, which Windows allows a program
+            // without the focus (it doesn't allow it HWND_TOP)
+            const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOACTIVATE = 0x10;
+            var topmost = new IntPtr(-1);
+            var notopmost = new IntPtr(-2);
+            SetWindowPos(Handle, topmost, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            SetWindowPos(Handle, notopmost, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+
+        /// <summary>
+        /// Posted at the end of OnLoad, so it runs once the window is shown: on the next idle, when everything has
+        /// painted, the window comes on screen, and on the one after, the plugins load, so the window doesn't wait on
+        /// them (the compiled .cs plugins were always initialized after it appeared).
+        /// </summary>
+        private void AfterFirstShow()
+        {
+            OnNextIdle(() =>
+            {
+                Reveal();
+
+                if (_loadPlugins)
+                    OnNextIdle(LoadPlugins);
+            });
+        }
+
+        private static void OnNextIdle(Action action)
+        {
+            EventHandler idle = null;
+            idle = (idleSender, idleArgs) =>
+            {
+                Application.Idle -= idle;
+                action();
+            };
+            Application.Idle += idle;
+        }
+
+        private void LoadPlugins()
+        {
+            try
+            {
+                log.Info("Load Pluggins");
+                Plugin.PluginLoader.LoadAll();
+                log.Info("Load Pluggins... Done");
+            }
+            catch (Exception ex)
+            {
+                log.Error(ex);
+            }
+        }
+
         protected override void OnLoad(EventArgs e)
         {
             // check if its defined, and force to show it if not known about
@@ -3430,12 +3792,11 @@ namespace MissionPlanner
                 }
                 else
                 {
-                    log.Info("Load Pluggins");
                     Plugin.PluginLoader.DisabledPluginNames.Clear();
                     foreach (var s in Settings.Instance.GetList("DisabledPlugins"))
                         Plugin.PluginLoader.DisabledPluginNames.Add(s);
-                    Plugin.PluginLoader.LoadAll();
-                    log.Info("Load Pluggins... Done");
+                    // once the window is up, rather than holding it back (AfterFirstShow)
+                    _loadPlugins = true;
                 }
             }
             catch (Exception ex)
@@ -3453,6 +3814,8 @@ namespace MissionPlanner
                 this.PerformLayout();
                 log.Info("show FlightData");
                 MenuFlightData_Click(this, e);
+                // its saved split ratios now, before the window appears, rather than a moment after
+                FlightData?.ApplyPendingLayout();
                 log.Info("show FlightData... Done");
             }
 
@@ -3882,7 +4245,8 @@ namespace MissionPlanner
 
             this.ResumeLayout();
 
-            Program.Splash?.Close();
+            // the window comes on screen in place of the splash once it has painted, then the plugins load
+            BeginInvoke((Action) AfterFirstShow);
 
             log.Info("appload time");
             MissionPlanner.Utilities.Tracking.AddTiming("AppLoad", "Load Time",
@@ -4125,7 +4489,15 @@ namespace MissionPlanner
                 shouldBlock: () => IsOnInstallFirmwareScreen(),
                 deviceChangedSubscribe: handler => DeviceChanged += handler,
                 deviceChangedUnsubscribe: handler => DeviceChanged -= handler,
-                refreshPortList: () => this.BeginInvokeIfRequired(() => PopulateSerialportList()),
+                // read on the auto-connect's thread, and shown before its connect (posted after) looks for the port
+                refreshPortList: () =>
+                {
+                    var ports = ReadSerialports();
+                    if (ports != null)
+                        PostSerialports(ports);
+                    // the names after, so the connect doesn't wait on their lookup
+                    RefreshSerialportList();
+                },
                 showToast: msg => this.BeginInvokeIfRequired(() =>
                 {
                     var toast = new Controls.ParamWriteToast(msg, this);
@@ -4137,6 +4509,10 @@ namespace MissionPlanner
                     {
                         if (comPort.BaseStream.IsOpen || IsOnInstallFirmwareScreen())
                             return;
+
+                        // a list left open is closed, so the connect's pick is made as on a closed list
+                        if (_connectionControl.CMB_serialport.DroppedDown)
+                            _connectionControl.CMB_serialport.DroppedDown = false;
 
                         var portIndex = _connectionControl.CMB_serialport.Items.IndexOf(port);
                         if (portIndex < 0)
@@ -4443,9 +4819,7 @@ namespace MissionPlanner
         [KeyboardShortcut(Keys.Control | Keys.F, "Open the Tools window")]
         private void ShortcutTools()
         {
-            Form frm = new temp();
-            ThemeManager.ApplyThemeTo(frm);
-            frm.Show();
+            temp.ShowWindow();
         }
 
         [KeyboardShortcut(Keys.Control | Keys.P, "Open the plugin manager")]
@@ -4468,7 +4842,13 @@ namespace MissionPlanner
             new GMAPCache().ShowUserControl();
         }
 
-        [KeyboardShortcut(Keys.Control | Keys.L, "Open the spectrogram")]
+        [KeyboardShortcut(Keys.Control | Keys.L, "Open the Long Range Hooligans dashboard")]
+        internal void ShortcutLRHDashboard()
+        {
+            LRHDashboard.ShowWindow();
+        }
+
+        [KeyboardShortcut(Keys.Control | Keys.Shift | Keys.L, "Open the spectrogram")]
         private void ShortcutSpectrogram()
         {
             //new DigitalSkyUI().ShowUserControl();

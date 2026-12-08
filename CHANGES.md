@@ -52,13 +52,13 @@ Everything below comes from [TitanPlanner](https://github.com/Titan-Dynamics/Tit
 # Branding & Theming
 
 ## Titan Dynamics System Theme
-A new bundled theme (`titandynamics.mpsystheme`) is set as the default for new installs. Theming also covers controls upstream leaves unthemed — `ListBox`, `PropertyGrid`, `MessagesList`, status tab, menu-bar icons, the Splash form, and toast notifications.
+A new bundled theme (`titandynamics.mpsystheme`) is set as the default for new installs. Theming also covers controls upstream leaves unthemed — `ListBox`, `PropertyGrid`, `MessagesList`, status tab, menu-bar icons, the Splash form, and toast notifications. The main menu's buttons (FLY, PLAN, SETUP, CONFIG, SITL and the rest) light up under the pointer in the theme's accent at half strength, not Windows' blue.
 
-## Dark Windows Title Bars
-Native Windows title bars now follow the application theme rather than always being light.
+## Dark Windows Title Bars and Scroll Bars
+Native Windows title bars now follow the application theme rather than always being light, and scroll bars (pages, lists, grids, text boxes, dropdown lists) take Windows' dark style wherever they sit on a dark background, switching with the theme.
 
 ## New Application Icon, Splash, and Tab Icons
-A new app icon (Titan Dynamics branding, not used by DHHPlanner), redesigned splash screen, and a fresh icon set for the main top-level tabs in both dark and light variants.
+A new app icon (Titan Dynamics branding, not used by DHHPlanner), redesigned splash screen, and a fresh icon set for the main top-level tabs in both dark and light variants. The Connect and Disconnect plugs are redrawn in a cleaner, flat style. The port, baud and vehicle boxes beside them are flat in the theme: a thin border, in the accent while focused, a chevron for the drop-down button, a dark field even while disabled, and list rows picked out in the accent; the baud box shows only for a link with a baud rate (not UDP, TCP, the web socket or AUTO), and Link Stats is "Stats", leaving the vehicle box the rest of its row.
 
 ## Plane & Copter Default Icons
 Tornado and Proton aircraft are the default rendered icons for plane and copter vehicle classes. Users can also drop in a custom aircraft icon image to override per-vehicle defaults entirely.
@@ -98,6 +98,8 @@ The connected vehicle renders in 3D with default STL models per MAV type (plane,
 
 With several vehicles connected, every one is drawn with its own model, the ones not selected at half opacity as on the 2D map, each with a locating beacon (rings that grow out to the size of the waypoint markers and fade) and its system ID just above it, so they stand out from far off; selecting another puts the camera straight behind it, with its trail already recorded.
 
+A tailsitter (`Q_TAILSIT_ENABLE` set) is drawn the way it really sits: nose up while it hovers, and steady on its tail on the ground. Through each transition the model turns with the airframe, and when the model's orientation has to be corrected it turns there smoothly rather than snapping.
+
 ## Terrain Streaming Engine
 Terrain streams Google Earth style:
 - **Screen-space level of detail.** A tile quadtree is refined until each imagery texel is about a pixel on screen, up to zoom 24 within 100 m of the ground, 22 up to 500 m and 20 above, so detail follows what the camera actually sees; there is no zoom setting to manage.
@@ -134,7 +136,8 @@ ADS-B traffic is rendered with proper depth testing and pass ordering so it corr
 - A yellow dot marks the centre of each numbered waypoint marker
 - Reset button defaults aligned with settings defaults
 - 2D ↔ 3D map waypoint and position synchronization
-- Required-valid-GPS gate before vehicle tracking begins
+- The view stays on the 2D map's position until the vehicle reports where it is now (a GPS fix or a position estimate), not on a position left from an earlier connection or a GPS without a fix
+- Waypoints sit at the height their altitude frame gives (above home, above the terrain under them, or above sea level), legs into terrain-frame waypoints follow the ground, and the vehicle flies at its height above home over the ground at home, so it meets them over any terrain
 - 3D Map cleanly stops on disconnect and tears down before app close
 
 ## GPU Acceleration
@@ -145,13 +148,14 @@ GPU acceleration is enabled application-wide, with a registry-level Windows GPU-
 # Tab & Layout Restructuring
 
 ## New Themed Tab Strip
-Replaced the dated FlightData tab bar with a modern themed strip and refreshed icons.
+Replaced the dated FlightData tab bar with a modern themed strip and refreshed icons. A tab's page fills the area under the strip, with only its own padding.
 
 ## New / Re-purposed Tabs
 - **Params tab** in FlightData and a Params panel co-located on the map
-- **Tuning tab** in FlightData (vehicle-aware: plane/copter/rover)
+- **Tuning tab** in FlightData (vehicle-aware: plane/copter/rover). It and the Config tuning pages keep a red **Write Params** (as on the parameter list) and **Refresh** at the left of a slim bar right under the groups, which stays at the bottom of the page while they scroll; the groups pack into up to three columns of at most 320 px, as many as fit, each a list of names and values; the RC options and transmitter tuning have groups of their own; and only the parameters the vehicle has are shown. The plane page's Navigation Angles group also sets the pitch trim (`PTCH_TRIM_DEG`)
 - **Video tab** in place of the HUD's right-click Video menu: one source at a time (capture device, RTSP stream, MJPEG stream or GStreamer pipeline) with one Start/Stop button and a status indicator across the top (stopped, connecting, playing and its size, no video), remembered between launches, an RTSP URL that plays as entered with a HereLink preset, and boxes for the HUD overlay (Alt-H flips it) and OSD color, and for recording the HUD (with an Open Folder button)
 - **Inspector tab** (MAVLink Inspector exposed without `Ctrl+F`), in the theme's colours with field values in the accent colour
+- **Swarm tab** in FlightData for commands sent to several aircraft at once (see Multiple Aircraft)
 - **Logs tab** unifying former Dataflash and Telemetry tabs
 - Working **Status tab** in FlightData
 - **Help tab** hidden by default; Gauges tab hidden by default
@@ -166,12 +170,18 @@ Split percentages on every divider in the main GUI persist across launches, with
 ## Async Loading
 Parameter documentation and ranges (~6000 entries) load asynchronously, eliminating the multi-second freeze on the Full Parameter List screen.
 
+## Download Window
+The window over a parameter download shows the vehicle's firmware, board and frame, how far it has got, how many parameters are in of how many, whether the list is coming as a MAVFTP file or streamed, the link quality and the time taken. A failed download stays on screen with what went wrong. The connect's window matches it, in the theme. Both stay above the main window, so neither can be lost behind it while the main window waits on it.
+
 ## Search & Autocomplete
 Themed search bar with suggest-only autocomplete; search resets when navigating away. No warning dialog or obsolete presets on the param page.
 
+## Loading a Param File
+**Load** shows the file's calibration, out-of-range and missing parameters in one dialog, a table each with the file's value and the vehicle's, scrolling rather than running off the screen, each with its choice: skip the calibration (accelerometer, gyro, level, compass, barometer and airspeed, and sensor IDs) and keep the vehicle's, load the out-of-range values anyway, write the missing ones by name. Calibration is skipped unless unticked, as to restore a backup of the same vehicle, and the dialog always comes up when the file would change any of it. Read-only values are left as they are. Write Params sends a changed system ID last, so the vehicle taking its new ID doesn't cut off the rest. On ArduPilot it can also write the parameters the vehicle doesn't list: **Write Params** sends them by name after the rest, in passes, so the parameters behind any `_ENABLE` the file turns on (`OSD2_ENABLE`, `Q_ENABLE` and every other) go in with the same write, as do others that come into being once one is set. Write Params ends with one dialog, in the same tables, for what it couldn't write, what it wrote by name, which parameters still need a reboot (with a Reboot button), and the parameter refresh.
+
 ## Other
 - No confirmation dialogs after param writes (reboot-required and save-failed are still shown)
-- Toast notification on successful param write
+- Toast notification on successful param write, which leaves the focus where it was
 - Tree collapsed by default in tab embeddings to save space, with a drawn arrow on its show/hide button
 - Param lists that are showing, including the one docked under the DATA map, reload once the full list has arrived after connecting
 - **Reset** (to defaults) sits apart at the toolbar's right edge as a plain button
@@ -184,14 +194,16 @@ Themed search bar with suggest-only autocomplete; search resets when navigating 
 ## Betaflight-Style Motor Setup
 **Motor Setup** (upstream's "Motor Test") is a Betaflight-style page in the Mandatory Hardware section, shown only for copter/quadplane vehicles, with live frame and class type images. The frame diagrams ship with the app, so they show on air-gapped setups, and are refreshed from ardupilot.org when online.
 
+A fixed-wing plane gets its own Motor Setup: one row per output set to Throttle, Throttle Left or Throttle Right, each with its output to choose and a Spin button. With two or more motors, Test All, Test Sequence and a **?** button spin a motor and ask which one turned, then set the outputs to match; for a twin it sets the left and right motors. ArduPlane has no motor test for a plane's motors, so a spin sets the output to no function, drives it, and sets it back. Choosing an output that already has another function asks before swapping the two.
+
 ## Servo Output Tab
-A revamped Servo Output panel with click-or-drag sliders for trim, an "Equidistant" min/max helper, and proper min/max-from-trim handling. The trim slider stays in sync with the combobox. Min, trim and max accept 500–2500 µs and step by 10. Edits are written in the background once you pause, so the page never waits on the vehicle.
+A revamped Servo Output panel with click-or-drag sliders for trim, an "Equidistant" min/max helper, and proper min/max-from-trim handling. The trim slider stays in sync with the combobox. Min, trim and max accept 500–2500 µs and step by 10. Edits are written in the background as you make them, so the page never waits on the vehicle. Each non-motor output has Min, Trim, Max and Sweep buttons: Min, Trim and Max hold the output there for 3 seconds (following the box as you edit it), and Sweep moves it once through max and min and back to trim; the output's function is set to none for the test and set back after (or the next time the page opens, if the link drops mid-test).
 
 ## Radio & Calibration
 Visual-stick-controls Radio Calibration UI with upstream's reversing logic; polished accel calibration.
 
 ## Other Setup Pages
-GUI cleanups across Accelerometer Calibration, Compass, Failsafe, Flight Modes, Initial Setup Serial; Battery Monitor pages merged into one unified screen; voltage/current calibration enabled regardless of selected sensor. Flight Modes shows its modes and RC Options in side-by-side boxes and writes each change as it is made, with no Save button. The Planner settings page packs its boxes into equal-width columns across the whole window, with a Keyboard Shortcuts box across the bottom listing every shortcut by where it works.
+GUI cleanups across Accelerometer Calibration, Compass, Failsafe, Flight Modes, Initial Setup Serial; Battery Monitor pages merged into one unified screen; voltage/current calibration enabled regardless of selected sensor. Flight Modes shows its modes and RC Options in side-by-side boxes and writes each change as it is made, with no Save button. The Planner settings page packs its boxes into equal-width columns across the whole window, with a Keyboard Shortcuts box across the bottom listing every shortcut by where it works. A **Web Tools** section under Optional Hardware gathers the hardware websites: **AM32** (the AM32 configurator), **TitanLRS Flasher** (the TitanLRS web flasher), **LRS Backpack** (the radio backpack's web page at 10.0.0.1, or, while it doesn't answer, that the page needs MAVLink telemetry through an ExpressLRS or TitanLRS radio, with a Retry) and **EdgeTX Buddy** (EdgeTX Buddy's radio flasher).
 
 ## Joystick Configuration
 The Joystick configuration window opens quickly and lays out the joystick's inputs, the RC channels and the button assignments in side-by-side boxes, under a top row with the joystick, its buttons and the Elevons, Manual Control and Send Rate options. The inputs box shows every axis, slider and hat the joystick has, by the joystick's own names and the axis to choose for each, with live values, and every button lit while it is pressed, enabled or not. Each Detect button reads "Detecting..." while it listens, with no prompts: a channel takes the axis that moved most in 3 seconds, a button row the next button pressed. The send rate (25 to 100 Hz, 50 by default) sets how often the joystick is read and sent to the vehicle, each reading going out as soon as it is taken, and how often the window shows it.
@@ -206,15 +218,38 @@ Save and load named configuration profiles for the Mission Planner application i
 ## USB Auto-Connect
 A dedicated USB auto-connect path with VID coverage for all common flight controllers (including Cube). Toast notification fires when a device auto-connects. Auto-connect is disabled while flashing firmware to avoid races.
 
+## Port List
+The connect corner's port list follows serial ports as they are plugged in and out, and is read again each time it opens and closes. The ports and their names are read in the background, so the list never holds up the window: an open list takes the ports that come and loses those that go without moving the pick, and names fill in as they are found. Each port shows its device's name, including USB serial devices Windows' serial port list leaves out (most flight controllers), and a device later given the same port is named afresh.
+
 ## ELRS
 ELRS airport support added.
+
+---
+
+# Multiple Aircraft
+
+Several aircraft on one link, told apart by their MAVLink system id, flown from one ground station.
+
+## Switching Aircraft
+The other aircraft on a link get their parameters in the background after the connect, so switching to one (the system id selector, or a click on its map icon) is immediate, and the one switched to goes first. An aircraft without MAVFTP gets the download dialog the first time it is selected. The Planner settings can turn the background downloads off for a slow link shared by several aircraft.
+
+## Swarm Tab
+The aircraft on every link in one list: system id, mode, altitude, the state of its parameters and the result of the last command sent to it. Planes are ticked to be commanded.
+
+## Stacked Orbit
+Sends the ticked planes to circle one point, one above the other: right-click the map and choose **Stacked Orbit Here**, then set the floor and the separation (in the altitude units chosen in the Planner settings) and whether the altitudes are relative, absolute or above terrain.
+- The lowest aircraft takes the floor, the next lowest the slot above, and so on. The list shows each aircraft's slot before anything is sent, and the map marks the center with the widest of the planes' loiter circles.
+- A confirmation lists every aircraft with its altitude now and its slot, and what is confirmed is what is sent: one aircraft at a time, each switched to GUIDED and given the point, stopping at the first that refuses or doesn't answer. **Retry** sends the rest to the same slots, unless one would pass a level the stack now holds.
+- Refused: a separation under 10 m, a slot less than 30 m above the ground at the center (a Terrain floor under 30 m), an absolute floor under the field, and relative altitudes where the aircraft's homes differ enough to close the gaps.
+
+The SIMULATION screen's **Plane Swarm - Single link** starts a swarm of planes on one link to try it with.
 
 ---
 
 # Mode Selector & Vehicle State Toolbar
 
 ## Top-Bar Mode Selector
-A compact mode selector lives in the top menu bar. Users pin the modes they want as toolbar buttons (persisted in `ModeSelectorPinned`); only the pins the connected vehicle has show, so a plane's FBWA stays off a copter's toolbar and comes back with the plane. The dropdown shows the vehicle's configured `FLTMODE1`–`FLTMODE6` (`MODE1`–`MODE6` on Rover) in a "Configured modes" section on top, whose remembered **Pin All** option puts them all first on the toolbar ahead of the user's own pins, then the full "Flight modes" list with favorite stars, sized to the list up to 640 px and scrolling where the window is shorter; it refreshes on connect and whenever a flight-mode parameter is written rather than polling. The selector auto-sizes based on available space and hides when not connected.
+A compact mode selector lives in the top menu bar. Users pin the modes they want as toolbar buttons (persisted in `ModeSelectorPinned`); only the pins the connected vehicle has show, so a plane's FBWA stays off a copter's toolbar and comes back with the plane. The dropdown shows the vehicle's configured `FLTMODE1`–`FLTMODE6` (`MODE1`–`MODE6` on Rover) in a "Configured modes" section on top, whose remembered **Pin All** option puts them all first on the toolbar ahead of the user's own pins, with a vertical line between the two, then the full "Flight modes" list with favorite stars, sized to the list up to 640 px and scrolling where the window is shorter; it refreshes on connect and whenever a flight-mode parameter is written rather than polling. The selector auto-sizes based on available space and hides when not connected.
 
 ## Vehicle State Toolbar
 Arm/disarm indicator and a clickable GPS status popup with detailed real-time telemetry, with values that update live.
@@ -247,10 +282,17 @@ Arm/disarm indicator and a clickable GPS status popup with detailed real-time te
 - **Gauge display mode** for any dashboard item
 - 270° gauges with blinking on out-of-range values
 - Minimum 25% panel sizes enforced
-- Battery `Wh` used and `Wh/km` available as Quick tab metrics
+- Battery `Wh` used, and the instantaneous `mAh/km` and `Wh/km` (the present current and power over the ground speed), available as Quick tab metrics
 
 ## Defaults & Persistence
 Sensible default Quick tab options on first run; reset and reset-all per-item; loiter radius increments by 10 instead of 1.
+
+## Long Range Hooligans Dashboard
+A window (`Ctrl+L`, or LRH Dashboard in the Tools window) with the LRH logo in white or black to suit the theme:
+- The last 60 s of battery voltage, current, power, Wh/km, mAh/km, MAVLink packets per second down and up (with the bytes per second and link quality), and the radio's local and remote RSSI, each with its latest reading and the minute's low, mean and high
+- The range left (the charge left, from `BATT_CAPACITY` or the battery's remaining %, over the last minute's efficiency), the distance to home, the margin, the time left, and the range against the distance to home over the minute
+- A banner that turns amber when the range left is under 1.3× the distance to home, and flashes red when it is under the distance to home
+- The spectrogram moves to `Ctrl+Shift+L`
 
 ---
 
@@ -264,6 +306,13 @@ The WPOverlay2 rendering pipeline with its MissionStyleEditor, `MissionSegmentiz
 - The terrain profile shows the rally points in purple, at the route's nearest point or, without a mission, along a line through them, and follows spline legs along the map's curve
 - While connected, the terrain profile shows the vehicle's fence: the ceiling and floor (red when it will hold to them, grey when off or not in `FENCE_TYPE`) and where the route crosses the fence circle, which the PLAN map draws too; points outside the fence are ringed in red and named in its header (after upstream PR [#3813](https://github.com/ArduPilot/MissionPlanner/pull/3813))
 - The terrain profile zooms with a dragged box or the mouse wheel and pans with Ctrl+drag, keeping the zoom while the plan is edited; it resizes from its top edge, and a double-click on its header makes it tall
+- **Fixed wing autoland sequence** (right-click → Auto WP → Fixed Wing Autoland): drops a whole landing circuit with LAND at the click, lined up with the takeoff: `DO_LAND_START`, a loiter to the hold altitude and a timed loiter past the far end of a green 25 m × 175 m landing box, a right-hand downwind leg starting where the loiter touches it, a flat base leg, and a final approach that crosses the box's near end and lands in its middle
+- The autoland sequence is sized from the hold altitude, the pre-approach angle (base leg to the landing zone) and the final approach angle (inside the box), with a third of the descent flown on downwind; the map's handles move it, turn it, resize the box and move the downwind leg
+- The autoland panel over the map asks only for the obstacle height (the base leg flies 10 m above it, which sets the hold altitude), new sequences taking the factory defaults for the rest (4.5° pre-approach, 3° final, 60 s loiter); ticking Advanced mode, which is remembered, shows every input: heading, hold altitude, both angles, loiter time, downwind offset and box size
+- An autoland button under the PLAN map's polygon and zoom buttons opens any autoland sequence in the mission for editing, or adds another at the map center; it is green while a sequence is selected
+- On the PLAN map an autoland sequence shows the obstacle height at the middle of its base leg and the altitudes at three evenly spaced points down its pre-approach; a pre-approach steeper than 6° turns those amber and a final approach steeper than 3° turns the landing box amber, and the panel warns about both
+- Convert to waypoints (Advanced mode) leaves an autoland sequence's rows as they are but as plain, individually editable waypoints; this PC remembers it, so it stays plain when the mission is loaded again
+- An autoland sequence is recognized again from its rows after loading a file, reading from the vehicle or undoing, so it stays editable; one edited by hand becomes plain waypoints
 - **Center to Vehicle** button
 - **Clear all** in PLAN tab; clear-path from FlightData
 - 2D ↔ 3D map waypoint sync
@@ -277,10 +326,12 @@ The WPOverlay2 rendering pipeline with its MissionStyleEditor, `MissionSegmentiz
 
 - **Double-click "Fly to Here"** for one-click GUIDED-mode entry, with a persistent enable toggle
 - **Tools button** on map for the former "temp" / `Ctrl+F` window
+- The Tools window (`Ctrl+F`) lists its tools by section (Vehicle, Firmware & Hardware, Logs, Maps & Terrain, Outputs & Links, Swarm, Video, Planner, Developer), each with what it does, under a search box, beside a readable list of the vehicle's sensors (enabled, present, healthy); `Ctrl+F` or the Tools button brings an open window forward instead of opening another
 - **Propagation Settings** accessible from the map (`Ctrl+W`)
 - **Find Location** added to the PLAN tab
 - **Offline Maps** button on the PLAN tab (see [Offline Maps](#offline-maps) below)
 - Custom SITL locations; Woodley default
+- SITL's download shows its progress: the file coming and its size, files and megabytes done, the speed and the time left, with Cancel; files already up to date aren't fetched again, and copies on disk are used offline
 - Larger fonts on Sats/HDOP labels with new VDOP readout
 - Zoom buttons and scale bar on map
 - Smooth dragging on the DATA map, and an autopan that glides after the vehicle instead of jumping every few seconds
@@ -317,6 +368,7 @@ Built for air-gapped use. Opened from the **Offline Maps** button next to Find L
 
 # Reliability, Performance & Threading
 
+- The main window opens sooner and appears whole, in place of the splash once it is built and painted rather than building in view: the startup's code is compiled ahead on other cores from the last launch's profile (multicore JIT), plugins load once the window is up, GDAL and the theme reader are set up in the background, the FLY screen's saved splits are in place before the window appears, and upstream's example plugins (compiled at every launch) aren't shipped
 - `SuspendLayout`/`ResumeLayout` and async loading on heavy tabs (Tuning, Params, Dashboard) to eliminate UI stalls
 - Faster, smoother docking/undocking of flight modes panel
 - The DATA map only keeps the no-fly zones near the view, so zooming and panning stay fast with the worldwide zone files loaded
@@ -334,11 +386,13 @@ Behaviour that differs from upstream because the fork fixed it:
 - Connecting or loading params doesn't crash when the progress dialog closes before it finishes
 - HUD text always draws the right characters; upstream's OpenGL HUD can show "FAILSAFE" as "FAI AFE" or an altitude as "SS"
 - SITL starts with home at the ground height of the chosen point, so terrain readings match ([#28](https://github.com/Titan-Dynamics/TitanPlanner/issues/28))
+- The SIMULATION screen keeps its boxes apart at any window size: Options holds its width beside Advanced instead of shrinking to nothing or running into it
 - The Messages tab keeps updating on long flights, keeps your place when scrolled up, and has a right-click **Clear Messages** ([#23](https://github.com/Titan-Dynamics/TitanPlanner/issues/23))
 - Battery monitor calibration handles DroneCAN and other digital monitors: voltage Calc explains they are calibrated on the device, and current Calc scales `BATTx_CURR_MULT` ([#27](https://github.com/Titan-Dynamics/TitanPlanner/issues/27))
 - The EKF status window keeps working on long sessions instead of failing with a GDI+ error ([#31](https://github.com/Titan-Dynamics/TitanPlanner/issues/31))
 - SSH (terminal, SCP/SFTP log download, Solo tools) uses SSH.NET 2026, with current key exchanges and ciphers and the `ScpClient` security fixes (upstream PR [#3729](https://github.com/ArduPilot/MissionPlanner/pull/3729))
 - The Actions tab's **Parachute_Release** releases the parachute; upstream's Do_Parachute sends it as Disable, which turns the parachute off until a reboot (upstream PR [#3854](https://github.com/ArduPilot/MissionPlanner/pull/3854))
+- On Plane, the guided target's altitude on the map follows a **Set Alt** from the Actions tab
 - The Actions tab's commands send the reserved param3 as 0 (Preflight_Calibration still sets it); upstream sends 1, which an autopilot strict about reserved params refuses and Loiter_Unlim reads as a 1 m radius (upstream PR [#3853](https://github.com/ArduPilot/MissionPlanner/pull/3853))
 - The initial parameters calculator's after-flight advice matches the vehicle: on Copter 4.7 `PSC_D_ACC_P` / `PSC_D_ACC_I` at 0.1 / 0.2 × `MOT_THST_HOVER` (upstream gives the older gains' values, ten times too high), and the `Q_` names on QuadPlanes (upstream PR [#3829](https://github.com/ArduPilot/MissionPlanner/pull/3829))
 - ADS-B from adsb.lol works (it requires a User-Agent) and stays within its rate limit
@@ -366,7 +420,7 @@ GitHub Actions builds Release and Debug, packages an MSI (`TitanPlanner-Installe
 - Upstream's Linux and macOS workflows build here too, but their `linux-latest` / `osxlatest` prereleases are only published from the ArduPilot repository, so this fork's Releases page stays limited to the two channels above
 
 ## In-App Updater
-Reads `version.txt` from the channel URL (stable or beta) and compares as `System.Version`. When a newer build exists it streams only the files that differ straight out of the release zip (`TitanPlanner.zip`) with HTTP range requests, checks each file's MD5 against `checksums.txt`, then hands off to `Updater.exe` for the in-place swap, which waits for the planner to exit first. Both channels use the same path. A development build checks the development channel on every launch, so a new dev build is offered as soon as it's published; a release offers a newer release once a day. Turning on Beta Updates checks for a development build right away. The Updates box in Planner settings shows the running build, its date and how many releases behind the latest it is, and whether a newer development build is out. The "update found" prompt's ChangeLog link opens that release's notes. The splash screen and title bar show the single build-stamped version (e.g. `1.3.9615.29424`) that the updater compares against.
+Reads `version.txt` from the channel URL (stable or Dev) and compares as `System.Version`. When a newer build exists it streams only the files that differ straight out of the release zip (`TitanPlanner.zip`) with HTTP range requests, files lying next to each other in the zip in one request, checks each file's MD5 against `checksums.txt`, then hands off to `Updater.exe` for the in-place swap, which waits for the planner to exit first. The swap runs as the signed-in user with no admin prompt (the installer opens the install folder to everyone), and asks for admin only where the folder refuses it; the planner it restarts runs as the user. Both channels use the same path. The download is shown as the SITL one is: the file coming, a bar that moves with every byte, and the files, megabytes, speed and time left, with Escape or the X to cancel. A development build checks the development channel on every launch, so a new dev build is offered as soon as it's published; a release offers a newer release once a day. Turning on Dev updates checks for a development build right away. The Updates box in Planner settings shows the running build, its date and how many releases behind the latest it is, and whether a newer development build is out. A new version is offered in a notice in the middle of the main window rather than a dialog, so a launch's parameter download and the rest carry on under it: it names the version, says what updating does, lists the five latest changes from the release's notes with a link to the rest, and has Update now and Not now. The splash screen and title bar show the single build-stamped version (e.g. `1.3.9615.29424`) that the updater compares against.
 
 ---
 
@@ -387,7 +441,7 @@ Settings, logs, map tiles, offline maps, elevation data and caches live in `Prog
 - **Reboot Vehicle** button in the Actions tab; global **`Ctrl+R`** shortcut to reboot autopilot
 - "Don't show again" option on the param-missing dialog, info dialogs, the failsafe-mode-change warning, and the ground-station-log dialog
 - Param write toast notifications
-- The mouse wheel scrolls the page past a dropdown instead of changing it; an open dropdown's list still scrolls
+- The mouse wheel scrolls the page past a dropdown or a parameter's spin box instead of changing it; an open dropdown's list still scrolls
 - Actions tab laid out as a flow layout with the payload controls alongside, an **Aux Functions** box (four rows that each run a chosen aux function Low / Mid / High) and **Servos** and **Relays** boxes side by side below them, in place of upstream's Aux Function and Servo/Relay tabs
 - Revamped Telemetry Log tab
 - Logs tab combining Dataflash + Telemetry views

@@ -64,6 +64,7 @@ namespace MissionPlanner.Utilities
         public Boolean displayVideoTab { get; set; } = true;
         public Boolean displayTuningTab { get; set; } = true;
         public Boolean displayInspectorTab { get; set; } = true;
+        public Boolean displaySwarmTab { get; set; } = true;
 
         //flight plan
         public Boolean displayRallyPointsMenu { get; set; } = true;
@@ -161,6 +162,7 @@ namespace MissionPlanner.Utilities
             displayVideoTab = true;
             displayTuningTab = true;
             displayInspectorTab = true;
+            displaySwarmTab = true;
 
             //flight plan
             displayRallyPointsMenu = true;
@@ -229,7 +231,6 @@ namespace MissionPlanner.Utilities
         public static bool TryParse(string value, out DisplayView result)
         {
             result = new DisplayView();
-            var serializer = new XmlSerializer(result.GetType());
 
             using (TextReader reader = new StringReader(value))
             {
@@ -237,6 +238,8 @@ namespace MissionPlanner.Utilities
                 {
                     try
                     {
+                        // made only for XML: the first one of a type has its code generated, a fraction of a second
+                        var serializer = new XmlSerializer(result.GetType());
                         result = (DisplayView) serializer.Deserialize(reader);
                         return true;
                     }
@@ -296,6 +299,7 @@ namespace MissionPlanner.Utilities
                 displayVideoTab = true,
                 displayTuningTab = true,
                 displayInspectorTab = true,
+                displaySwarmTab = true,
 
                 //flight plan
                 displayRallyPointsMenu = true,
@@ -385,6 +389,7 @@ namespace MissionPlanner.Utilities
                 displayVideoTab = true,
                 displayTuningTab = true,
                 displayInspectorTab = true,
+                displaySwarmTab = true,
 
                 //flight plan
                 displayRallyPointsMenu = true,

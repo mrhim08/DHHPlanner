@@ -114,6 +114,8 @@ namespace MissionPlanner.GCSViews
         public SITL()
         {
             InitializeComponent();
+            AddPlaneSwarmChainButton();
+            LayOutBoxes();
 
             if (!Directory.Exists(sitldirectory))
                 Directory.CreateDirectory(sitldirectory);
@@ -139,6 +141,49 @@ namespace MissionPlanner.GCSViews
         /// <summary>
         /// Loads saved locations from Settings
         /// </summary>
+        /// <summary>
+        /// The boxes in a table: the map takes the height, Options keeps its width beside Advanced, and the firmware runs
+        /// along the bottom, each with a gap around it. Anchored to both sides as the designer has them, Options and
+        /// Advanced each lost all of what the screen was narrower than the designer's, so Options could shrink to
+        /// nothing, and on a wider screen grew into Advanced.
+        /// </summary>
+        private void LayOutBoxes()
+        {
+            const int gap = 6;
+            SuspendLayout();
+
+            var table = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 2,
+                RowCount = 3,
+                Padding = new Padding(gap),
+                Margin = new Padding(0)
+            };
+            table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, groupBox3.Width + gap * 2));
+            table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            table.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            table.RowStyles.Add(new RowStyle(SizeType.Absolute, Math.Max(groupBox3.Height, groupBox4.Height) + gap * 2));
+            table.RowStyles.Add(new RowStyle(SizeType.Absolute, groupBox2.Height + gap * 2));
+
+            foreach (var box in new[] {groupBox1, groupBox2, groupBox3, groupBox4})
+            {
+                Controls.Remove(box);
+                box.Dock = DockStyle.Fill;
+                box.Margin = new Padding(gap);
+            }
+
+            table.Controls.Add(groupBox1, 0, 0);
+            table.SetColumnSpan(groupBox1, 2);
+            table.Controls.Add(groupBox3, 0, 1);
+            table.Controls.Add(groupBox4, 1, 1);
+            table.Controls.Add(groupBox2, 0, 2);
+            table.SetColumnSpan(groupBox2, 2);
+            Controls.Add(table);
+
+            ResumeLayout(true);
+        }
+
         private void LoadSavedLocations()
         {
             _savedLocations.Clear();
@@ -582,11 +627,25 @@ namespace MissionPlanner.GCSViews
         const int S_IXOTH = 0x1;
 
         /// <summary>
-        /// Try BundlePath first, then arm manifest, then cygwin on server
+        /// Try BundlePath first, then arm manifest, then cygwin on server. The cygwin build and its libraries come in
+        /// a window showing the download's progress (DownloadDialog); null when that is canceled or fails.
         /// </summary>
         /// <param name="filename"></param>
         /// <returns></returns>
-        private async Task<string> CheckandGetSITLImage(string filename)
+        private Task<string> CheckandGetSITLImage(string filename)
+        {
+            // as an async method did: a failure comes with the task, where the callers' try blocks see it
+            try
+            {
+                return Task.FromResult(GetSITLImage(filename));
+            }
+            catch (Exception ex)
+            {
+                return Task.FromException<string>(ex);
+            }
+        }
+
+        private string GetSITLImage(string filename)
         {
             // Save the selected version for next time
             Settings.Instance["sitl_download_version"] = cmb_version.SelectedIndex.ToString();
@@ -739,13 +798,6 @@ namespace MissionPlanner.GCSViews
 
                 Uri fullurl = new Uri(url, filename);
 
-                var load = Common.LoadingBox("Downloading", "Downloading sitl software");
-
-                var t1 = Download.getFilefromNetAsync(fullurl.ToString(),
-                    sitldirectory + Path.GetFileNameWithoutExtension(filename) + ".exe");
-
-                load.Refresh();
-
                 var files = new string[] {
                     "cygatomic-1.dll",
                     "cyggcc_s-1.dll",
@@ -759,17 +811,32 @@ namespace MissionPlanner.GCSViews
                     "cygwin1.dll"
                 };
 
-                // dependancys
-
-                Parallel.ForEach(files, new ParallelOptions() { MaxDegreeOfParallelism = 2 }, (a, b) =>
+                // the simulator, then its dependencies, in a window showing how far it has got
+                var items = new List<FileSetDownload.Item>
                 {
-                    var depurl = new Uri(url, a);
-                    var t2 = Download.getFilefromNet(depurl.ToString(), sitldirectory + depurl.Segments[depurl.Segments.Length - 1]);
-                });
+                    new FileSetDownload.Item
+                    {
+                        Url = fullurl.ToString(),
+                        Path = sitldirectory + Path.GetFileNameWithoutExtension(filename) + ".exe"
+                    }
+                };
+                foreach (var file in files)
+                {
+                    var depurl = new Uri(url, file);
+                    items.Add(new FileSetDownload.Item
+                    {
+                        Url = depurl.ToString(),
+                        Path = sitldirectory + depurl.Segments[depurl.Segments.Length - 1]
+                    });
+                }
 
-                await t1;
+                var download = new FileSetDownload(items);
+                using (var dialog = new DownloadDialog("SITL", download))
+                    dialog.ShowDialog(FindForm());
 
-                load.Close();
+                // canceled, or a file it doesn't have couldn't be fetched (the window said why)
+                if (download.State != FileSetDownload.Stage.Done)
+                    return null;
             }
 
             return sitldirectory + Path.GetFileNameWithoutExtension(filename) + ".exe";
@@ -1306,7 +1373,11 @@ SIM_DRIFT_TIME=0
             }
         }
 
-        public async void StartSwarmChain()
+        /// <summary>
+        /// Starts a swarm on one link: each vehicle passes the next one's MAVLink on, so they all arrive on the first
+        /// one's port and are told apart by system id.
+        /// </summary>
+        public async void StartSwarmChain(Firmwares firmware = Firmwares.ArduCopter2)
         {
             var max = 10;
 
@@ -1329,8 +1400,8 @@ SIM_DRIFT_TIME=0
             {
             }
 
-            var exepath = CheckandGetSITLImage("ArduCopter.elf");
-            var model = "+";
+            var exepath = CheckandGetSITLImage(firmware == Firmwares.ArduPlane ? "ArduPlane.elf" : "ArduCopter.elf");
+            var model = firmware == Firmwares.ArduPlane ? "plane" : "+";
 
             var config= await GetDefaultConfig(model);
             max--;
@@ -1424,7 +1495,13 @@ SIM_DRIFT_TIME=0
                     MainV2.instance.doConnect(MainV2.comPort, "preset", "5760", false);
                     try
                     {
-                        _ = MainV2.comPort.getParamListMavftpAsync(MainV2.comPort.sysidcurrent, (byte)MainV2.comPort.compidcurrent);
+                        // this downloads the vehicle selected; the loader does the others on the link
+                        var port = MainV2.comPort;
+                        var first = port.MAV;
+                        VehicleParamLoader.Instance.ExternalStarted(port, first);
+                        _ = port.getParamListMavftpAsync(first.sysid, first.compid)
+                            .ContinueWith(t => VehicleParamLoader.Instance.ExternalFinished(port, first));
+                        VehicleParamLoader.Instance.PortReady(port);
                     }
                     catch
                     {
@@ -1443,6 +1520,23 @@ SIM_DRIFT_TIME=0
         private void but_swarmseq_Click(object sender, EventArgs e)
         {
              StartSwarmChain();
+        }
+
+        // beside the designer's swarm buttons
+        private void AddPlaneSwarmChainButton()
+        {
+            var button = new MyButton
+            {
+                Name = "but_swarmplaneseq",
+                Text = "Plane Swarm - Single link",
+                Location = new System.Drawing.Point(but_swarmrover.Right + 6, but_swarmrover.Top),
+                Size = new System.Drawing.Size(165, but_swarmrover.Height),
+                Anchor = but_swarmrover.Anchor,
+                Font = but_swarmrover.Font,
+                TabIndex = but_swarmrover.TabIndex + 1
+            };
+            button.Click += (s, e) => StartSwarmChain(Firmwares.ArduPlane);
+            but_swarmrover.Parent.Controls.Add(button);
         }
 
         private void but_swarmlink_Click(object sender, EventArgs e)

@@ -179,6 +179,9 @@ namespace MissionPlanner.GCSViews
             // the connected vehicle's fence circle, drawn by timer1 while the vehicle will hold to it
             fenceCircleOverlay = new GMapOverlay("fencecircle");
             MainMap.Overlays.Add(fenceCircleOverlay);
+
+            // the fixed wing autoland sequences' landing boxes, handles and panel
+            InitAutoland();
 #endif
 
             MainMap.MapScaleInfoEnabled = false;
@@ -841,6 +844,11 @@ namespace MissionPlanner.GCSViews
             {
                 return;
             }
+#if !LIB
+            // an autoland sequence's waypoints move only with the sequence
+            if (AutolandOwnsRow(selectedrow))
+                return;
+#endif
             updateUndoBuffer(true);
             setfromMap(lat, lng, alt);
         }
@@ -1698,6 +1706,7 @@ namespace MissionPlanner.GCSViews
 
 #if !LIB
                 UpdateTerrainProfile();
+                RefreshAutolands();
 #endif
             }
             catch (FormatException ex)
@@ -1949,7 +1958,7 @@ namespace MissionPlanner.GCSViews
                     PointLatLng point = new PointLatLng(lat, lng);
                     GMarkerGoogle m = new GMarkerGoogle(point, GMarkerGoogleType.green);
                     m.ToolTipMode = MarkerTooltipMode.Always;
-                    m.ToolTipText = tag + " - " + alt;
+                    m.ToolTipText = tag + " : " + alt;
                     m.Tag = tag;
 
                     GMapMarkerRect mBorders = new GMapMarkerRect(point);
@@ -2018,7 +2027,8 @@ namespace MissionPlanner.GCSViews
             if (mav.cs.mode.ToLower() == "guided" && mav.GuidedMode.x != 0)
             {
                 addpolygonmarker(src, GuidedModeTag, mav.GuidedMode.y / 1e7, mav.GuidedMode.x / 1e7,
-                    (int) mav.GuidedMode.z, Color.Blue, overlay, LoiterRadiusMeters());
+                    (int) Math.Round(mav.GuidedMode.z * CurrentState.multiplieralt), Color.Blue, overlay,
+                    LoiterRadiusMeters());
             }
             else if (src.IsHandleCreated && overlay.Markers.Any(IsGuidedMarker))
             {
@@ -2702,6 +2712,9 @@ namespace MissionPlanner.GCSViews
             try
             {
                 selectedrow = e.RowIndex;
+#if !LIB
+                AutolandRowEntered(e.RowIndex);
+#endif
                 string option = Commands[Command.Index, selectedrow].EditedFormattedValue.ToString();
                 string cmd;
                 try
@@ -2995,6 +3008,14 @@ namespace MissionPlanner.GCSViews
 
         public void contextMenuStrip1_Opening(object sender, CancelEventArgs e)
         {
+#if !LIB
+            // a right click on the autoland button opens its own menu
+            if (autolandIcon.Rectangle.Contains(MainMap.PointToClient(Control.MousePosition)))
+            {
+                e.Cancel = true;
+                return;
+            }
+#endif
             if (CurentRectMarker == null && CurrentRallyPt == null && groupmarkers.Count == 0)
             {
                 deleteWPToolStripMenuItem.Enabled = false;
@@ -5227,6 +5248,10 @@ namespace MissionPlanner.GCSViews
             zoomicon.Paint(e.Graphics);
 
             e.Graphics.ResetTransform();
+
+#if !LIB
+            PaintAutolandIcon(e.Graphics, zoomicon);
+#endif
         }
 
         private void MainMap_Resize(object sender, EventArgs e)
@@ -7768,6 +7793,11 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
             MouseDownStart = MainMap.FromLocalToLatLng(e.X, e.Y);
             MouseDownStartLocal = e.Location;
 
+#if !LIB
+            if (AutolandMouseDown(e))
+                return;
+#endif
+
             //   Console.WriteLine("MainMap MD");
 
             if (e.Button == MouseButtons.Left && (groupmarkers.Count > 0 || Control.ModifierKeys == Keys.Control))
@@ -7818,6 +7848,10 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
             if (e.Button == MouseButtons.Left && isMouseDown)
             {
                 isMouseDraging = true;
+#if !LIB
+                if (AutolandMouseMove(point))
+                    return;
+#endif
                 if (CurrentRallyPt != null)
                 {
                     PointLatLng pnew = MainMap.FromLocalToLatLng(e.X, e.Y);
@@ -8009,6 +8043,11 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
                 return;
             }
 
+#if !LIB
+            if (AutolandIconClick(e.Location))
+                return;
+#endif
+
             MouseDownEnd = MainMap.FromLocalToLatLng(e.X, e.Y);
 
             // Console.WriteLine("MainMap MU");
@@ -8020,6 +8059,10 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
 
             if (isMouseDown) // mouse down on some other object and dragged to here.
             {
+#if !LIB
+                if (AutolandMouseUp())
+                    return;
+#endif
                 // drag finished, update poi db
                 if (CurrentPOIMarker != null)
                 {
@@ -8124,6 +8167,12 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
                     {
                         // cant add WP in existing rect
                     }
+#if !LIB
+                    else if (AutolandClick(currentMarker.Position))
+                    {
+                        // selected an autoland sequence by its landing box, or closed the selected one's panel
+                    }
+#endif
                     else
                     {
                         AddWPToMap(currentMarker.Position.Lat, currentMarker.Position.Lng, 0);
@@ -8455,6 +8504,9 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
         {
             if (!isMouseDown)
             {
+#if !LIB
+                AutolandMarkerEnter(item);
+#endif
                 if (item is GMapMarkerRect)
                 {
                     GMapMarkerRect rc = item as GMapMarkerRect;
@@ -8518,6 +8570,9 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
         {
             if (!isMouseDown)
             {
+#if !LIB
+                AutolandMarkerLeave(item);
+#endif
                 if (item is GMapMarkerRect)
                 {
                     CurentRectMarker = null;

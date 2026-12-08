@@ -1235,11 +1235,17 @@
   <ItemGroup>
     <EmbeddedResource Include="Plugins\example23-switch.resx" />
     <EmbeddedResource Include="Resources\DefaultQuickViewSettings.csv" />
+    <EmbeddedResource Include="Resources\LRH.svg" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Update="Properties\Resources.resx">
       <Generator>ResXFileCodeGenerator</Generator>
       <LastGenOutput>Resources.Designer.cs</LastGenOutput>
     </EmbeddedResource>
+  </ItemGroup>
+  <!-- TitanPlanner: upstream's example plugins aren't shipped, as each is compiled at every launch. Their items above
+       are left as upstream has them, for merges; this takes them back out (Program.CleanupFiles removes an install's). -->
+  <ItemGroup>
+    <None Remove="Plugins\example*.cs;plugins\example*.cs" />
   </ItemGroup>
 </Project>

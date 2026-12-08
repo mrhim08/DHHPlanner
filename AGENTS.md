@@ -113,6 +113,9 @@ The solution has ~93 projects; treat `ExtLibs/` as the bulk of the real function
   provides cross-platform shims (e.g. `MissionPlanner.Drawing`) for the `LIB` build. When adding
   code that touches drawing, WinForms, P/Invoke, or other desktop-only APIs, guard it with
   `#if !LIB` or it will break the Android/Mac build.
+- **American spelling.** Write American English everywhere in the repo, never British: UI text, identifiers,
+  comments, tests, commit messages and docs (center, centerline, meter, color, gray, behavior, recognize,
+  initialize, canceled, modeling). Use the American form when touching text that has the British one.
 - **Localization.** Each Form has an English `Name.resx` (the source of truth) plus per-culture
   siblings like `FlightData.ko-KR.resx`, `MainV2.zh-Hans.resx`. App strings go through `Strings.resx`
   / the `L10N` class (`Strings.Culture` is set from the `language` setting). Translations are
@@ -168,11 +171,19 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
   (`srtm.GetCell`) and builds meshes on worker threads, and `TerrainEngine` uploads and draws them on the render
   thread. `Rendering/` holds the GL helpers and GLSL 1.10/ES 2.0 shaders, `Overlays/` the mission, vehicle and
   ADS-B drawing, `Scene/` the UTM frame, camera and pose smoothing. FlightData feeds it every vehicle with a position
-  (`Map3D.SetVehicles`), and `Map3D.Vehicles.cs` gives each its own tracker, trail and model, follows the selected one
-  and draws the rest as the 2D map does (`GMapMarkerBase.InactiveDisplayStyle`), marked by `VehicleMarkerOverlay`'s
-  beacon. `QuadRenderer` quads take an opacity, which the beacon and the waypoint markers' fade near the vehicle use.
+  (`Map3D.SetVehicles`): a fresh GPS fix or position estimate (`Map3D.HasPosition`, `Scene/VehiclePosition`), not
+  `CurrentState`'s last latitude and longitude, at the ground at home plus its height above home. That is the height
+  `MissionOverlay`'s relative altitudes count from; it draws each waypoint by its frame (`MissionAltitude`), legs into
+  terrain-frame ones following the ground. `Map3D.Vehicles.cs` gives each vehicle its own tracker, trail and model,
+  follows the selected one and draws the rest as the 2D map does (`GMapMarkerBase.InactiveDisplayStyle`), marked by
+  `VehicleMarkerOverlay`'s beacon. `QuadRenderer` quads take an opacity, which the beacon and the waypoint markers' fade near the vehicle use.
   `VehicleTracker` dead-reckons and Kalman-filters the pose (MAVLink velocity is north, east, down); the trail and
-  ADS-B prediction smooth too, and `Map3DSettings.SmoothMovement` turns all of it off for raw telemetry.
+  ADS-B prediction smooth too, and `Map3DSettings.SmoothMovement` turns all of it off for raw telemetry. A tailsitter's
+  attitude arrives in its hover frame (90° plus `Q_TRIM_PITCH` nose down from the airframe) from the end of the
+  transition into hover to the end of the one out of it; `Scene/TailsitterFrame` finds which frame each report is in (the
+  vehicle's VTOL state or mode, and the 90° jump the report makes at a transition's end), and the tracker gives the model
+  the airframe's attitude (`NoseUp`, then `ModelRoll`/`ModelPitch`/`ModelYaw`) while the cameras and lines keep the
+  reported one.
   `CloudRenderer` draws the layers `Scene/CloudField` defines (a tiling noise texture, heights kept above the
   vehicle, and the coverage thresholds for a cloud density, measured on the texture with the shader's sampling) as
   quads shaded in the fragment shader. Selection, loading and the cloud field are pure logic with tests in
@@ -202,10 +213,61 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
   parameters); an unchanged signature rebuilds nothing. It rebuilds on a worker thread, taking the ground from a
   loaded GeoTIFF elevation model first (as `srtm.getAltitude` does), else `srtm.GetCell`, and retries while tiles
   download. It replaces upstream's `ElevationProfile` dialog.
+- **Fixed wing autoland.** `Utilities/AutolandPattern` is the pure logic (the eight rows from the inputs, recognizing
+  them in a mission, handle drags), tested in `MissionPlannerTests/Utilities/AutolandPatternTests.cs`. The grid stays
+  the mission: `GCSViews/FlightPlanner.Autoland.cs` writes the rows, finds the sequences again at the end of every
+  `writeKML`, and draws the box and handles (`Controls/Autoland/`, excluded from the LIB build) with the editing panel.
+- **Fixed-wing Motor Setup.** A plane without Q_ENABLE gets `ConfigFixedWingMotorTest` (same menu name as `ConfigMotorTest`):
+  its motors are the outputs set to Throttle, Throttle Left or Throttle Right (`Utilities/FixedWingMotors`, tested in
+  `MissionPlannerTests/Utilities/FixedWingMotorsTests.cs`). ArduPlane's MAV_CMD_DO_MOTOR_TEST is the quadplane's only, so a
+  spin borrows the output: SERVOn_FUNCTION to 0, DO_SET_SERVO for the test, then the function back. The borrowed outputs
+  are kept in the settings (`FixedWingMotorTest_Borrowed`) until set back, and the page sets back any left over on open.
 - **Joystick.** `JoystickBase.mainloop` reads the joystick at `JoystickBase.RateHz` (25 to 100 Hz, the Send Rate on the
   joystick page) and signals each reading; `MainV2.joysticksend` waits on `WaitForReading` and sends it straight away
   (RC_CHANNELS_OVERRIDE, or MANUAL_CONTROL). `JoystickBase.FineTimer` holds Windows' timer at 1 ms while the joystick or
   its page runs, as at the default 15.6 ms no wait is short enough for more than about 64 Hz. `Joystick/JoystickSetup`
   builds the whole page in Load (its timer only shows live values) and its rows choose with `ChoiceBox`, which makes a
   ComboBox only while open: a ComboBox per row (a native window holding every item) took seconds to create.
+- **Multiple aircraft.** `Utilities/VehicleParamLoader` downloads the parameters of a link's other autopilots over
+  MAVFTP after the connect, one at a time (`VehicleParamQueue`), never the selected one (the connect's or the switch's
+  to load, so a cancel or Ctrl holds), off while `Suspend()` is held for commands and when the Planner setting
+  (`VehicleParamLoader.Enabled`) is. `Utilities/StackedOrbit` is the stacked orbit's pure logic (slots, the separation,
+  ground clearance and home-height checks, the send order, the retry check), tested in
+  `MissionPlannerTests/Utilities/StackedOrbitTests.cs`; `Controls/SwarmControl`, the FLY screen's Swarm tab, sends it.
+- **Tuning pages.** `ConfigArduplane`, `ConfigArducopter` and `ConfigArdurover` (the FLY screen's Tuning tab and the Config
+  tuning pages) are still built in the designer as group boxes at fixed places; `TuningLayout.Apply`, called after
+  `InitializeComponent`, puts their actions in a bar under the groups (at the bottom while they scroll) and rebuilds each group as name and value rows, paired by where
+  the designer put them, in `GroupColumnsPanel` columns. Add a parameter in the designer (a label and its input on one
+  line in a group) and it is laid out with the rest; controls outside the groups go in `TuningLayout.Extra` groups or
+  under Other. `ShowPresent` at the end of `Activate` hides the parameters the vehicle doesn't have.
+- **Parameter files.** `ConfigRawParams` Load sorts the file against the table with `Utilities/ParamFileLoad` and
+  reports the calibration, out-of-range and missing ones once, a `ParamReportSection` table each (the file's value and
+  the vehicle's, with the section's choice) in `Controls/ParamReportDialog`, not through the cell's per-value prompts;
+  read-only values are left out, as there is nothing to decide. Write Params reports in the same dialog. `ParamFileLoad.IsOwn` names the
+  calibration (accelerometer, gyro, level, compass, barometer, airspeed, and sensor IDs), which belongs to the vehicle
+  a file was saved from; it is skipped unless the user unticks it, so cloning a vehicle doesn't carry its calibration
+  over. ArduPilot takes a new `MAV_SYSID` at once and stops answering the old one, so Write Params sends the system ID
+  after everything else, by-name writes included. None of it is tied to one enable. ArduPilot takes a PARAM_SET for any
+  parameter it has storage for, listed or not: any `_ENABLE` at 0 (`OSD2_ENABLE`, `Q_ENABLE`, every one) only hides the
+  rest of its group from the list. It answers one it has no storage for with PARAM_ERROR (newer firmware) or nothing; that storage is an object
+  some settings set up a loop later (`Q_ENABLE`'s motors and controllers, disarmed) and others only at the next boot (a
+  backend chosen at startup, such as `BATT2_`'s after `BATT2_MONITOR`). So Write Params writes the table's changes,
+  enables first, then sends the missing ones by name (`Utilities/ParamWriteByName`) in passes, enables first, while a
+  pass writes something, and lists what is left as needing a reboot. Both have tests in `MissionPlannerTests/Utilities/`.
+- **Startup.** `Program.Main` starts multicore JIT (`ProfileOptimization`, the profile in local app data) and builds the
+  theme's `XmlSerializer` on another core; GDAL's setup runs on another core from when logging is up until the map
+  providers are added. A form that starts maximized is put on screen before its `OnLoad` runs, so `MainV2` cloaks its
+  window from creation (DWM's `DWMWA_CLOAK`, `OnHandleCreated`: shown and painting, unseen) and `AfterFirstShow`,
+  posted at the end of `OnLoad`, reveals it in place of the splash on the first idle, then loads the plugins on the next
+  (as the compiled .cs plugins always were; `MainV2.OnLoad` doesn't call the base, so `Shown` never fires). FlightData's
+  saved split ratios are applied before that (`FlightData.ApplyPendingLayout`). Upstream's `example*.cs` plugins aren't shipped: one
+  `None Remove` block at the end of `MissionPlanner.csproj` undoes their copy items (left as upstream has them, for
+  merges), and `Program.CleanupFiles` deletes an install's copies. The log keeps `%file:%line`; the per-launch Mono
+  checks aren't logged.
+- **Updates.** `Update.DoUpdate` hashes the installed files against the release's `checksums.txt` and fetches the
+  differing ones out of `DHHPlanner.zip` with `Utilities/UpdateDownload`: it reads the zip's central directory by
+  HTTP range, then each changed file's bytes (files near each other in one request) into a `.new` for `Updater.exe`,
+  counting every byte for `Controls/DownloadDialog` (the SITL download's window; both are `IDownloadProgress`). The
+  zip reading and request planning are pure, tested in `MissionPlannerTests/Utilities/UpdateDownloadTests.cs`.
+  Upstream's `CheckMD5` path (`DownloadStream`, a `ProgressReporterDialogue`) is left for update locations that aren't a zip.
 - **Commits.** Messages carry no AI attribution trailers. Do not commit or push unless asked.

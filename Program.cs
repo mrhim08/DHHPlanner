@@ -124,8 +124,51 @@ namespace MissionPlanner
         [STAThread]
         public static void Main(string[] args)
         {
+            StartMulticoreJit();
+            // the theme's reader (XmlSerializer makes its code the first time a type is read), on another core while
+            // the settings and logging start; ThemeManager.LoadTheme's then comes from its cache
+            Task.Run(() =>
+            {
+                try
+                {
+                    new System.Xml.Serialization.XmlSerializer(typeof(ThemeColorTable));
+                }
+                catch
+                {
+                    // made when the theme loads
+                }
+            });
             Start(args);
         }
+
+        /// <summary>
+        /// .NET's multicore JIT: the methods the last launch compiled are compiled again on other cores as this one
+        /// starts, from the profile it recorded, so most of them are ready when the startup reaches them. The profile
+        /// is in the user's local app data and written as the app exits.
+        /// </summary>
+        private static void StartMulticoreJit()
+        {
+#if !LIB
+            try
+            {
+                var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    Settings.AppConfigName);
+                Directory.CreateDirectory(folder);
+                System.Runtime.ProfileOptimization.SetProfileRoot(folder);
+                System.Runtime.ProfileOptimization.StartProfile("startup.jitprofile");
+            }
+            catch
+            {
+                // compiled as it is reached
+            }
+#endif
+        }
+
+#if !LIB
+        // GDAL's setup (its native libraries and projections, a quarter of a second), started on another core
+        // once logging is up and taken where the map providers are added
+        private static Task<IGDAL> gdalSetup;
+#endif
 
         public static async void TraceMe(bool start = true)
         {
@@ -172,6 +215,21 @@ namespace MissionPlanner
             }
         }
 
+        // A FLY screen tab list saved before the Swarm tab existed only shows the tabs it names, so the tab is added
+        // to it, once: taking it off again in Customize Tabs keeps it off.
+        private static void AddSwarmTab()
+        {
+            if (Settings.Instance.GetBoolean("swarm_tab_migrated"))
+                return;
+
+            var saved = Settings.Instance["tabcontrolactions"];
+            var added = TabListMigration.AddTab(saved, "tabSwarm", "tabParams");
+            if (added != saved)
+                Settings.Instance["tabcontrolactions"] = added;
+
+            Settings.Instance["swarm_tab_migrated"] = "true";
+        }
+
         [MethodImpl(MethodImplOptions.NoInlining)]
         public static void Start(string[] args)
         {
@@ -185,6 +243,7 @@ namespace MissionPlanner
             // before anything reads Settings: bring settings over from the previous data folder
             DataFolderMigration.CopySettings();
             HandleDhhEditionUpgrade();
+            AddSwarmTab();
             Program.args = args;
             Console.WriteLine(
                 "If your error is about Microsoft.DirectX.DirectInput, please install the latest directx redist from here http://www.microsoft.com/en-us/download/details.aspx?id=35 \n\n");
@@ -249,6 +308,11 @@ namespace MissionPlanner
             }
 
             log.Info("******************* Logging Configured *******************");
+
+#if !LIB
+            if (Directory.Exists(Application.StartupPath + Path.DirectorySeparatorChar + "gdal"))
+                gdalSetup = Task.Run(() => (IGDAL) new GDAL.GDAL());
+#endif
 
             ServicePointManager.DefaultConnectionLimit = 10;
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls | SecurityProtocolType.Ssl3;
@@ -453,8 +517,16 @@ namespace MissionPlanner
             {
                 Console.WriteLine("Setup gdal");
 #if !LIB
-                // net461
-                MissionPlanner.Utilities.GDAL.GDALBase = new GDAL.GDAL();
+                // net461; started on another core after logging, done by now or waited for
+                try
+                {
+                    MissionPlanner.Utilities.GDAL.GDALBase = gdalSetup != null ? gdalSetup.Result : new GDAL.GDAL();
+                }
+                catch (AggregateException ex)
+                {
+                    // as the setup on this thread would have
+                    throw ex.InnerException ?? ex;
+                }
 #endif
                 GMap.NET.MapProviders.GMapProviders.List.Add(MissionPlanner.Utilities.GDAL.GetProvider());
             }
@@ -471,10 +543,11 @@ namespace MissionPlanner
 
             }
 
-            // generic status report screen
+            // the connect's and the parameter download's window: getParamList's title is "Getting Params <sysid>"
             MAVLinkInterface.CreateIProgressReporterDialogue += title =>
             {
-                var ret = new ProgressReporterDialogue() {StartPosition = FormStartPosition.CenterScreen, Text = title};
+                var ret = new ParamLoadDialogue(title != null && title.StartsWith(Strings.GettingParams))
+                    {StartPosition = FormStartPosition.CenterScreen, Text = title};
                 ThemeManager.ApplyThemeTo(ret);
                 return ret;
             };
@@ -597,6 +670,24 @@ namespace MissionPlanner
                 }
             }
 
+            // Win32_SerialPort leaves out many USB serial devices (the CDC ones of most flight controllers); every
+            // device with a port is in the PnP list, named with its port, as "CubeOrange (COM5)"
+            if (Regex.IsMatch(port, @"^COM\d+$", RegexOptions.IgnoreCase))
+            {
+                var pnp = new ObjectQuery("SELECT Name FROM Win32_PnPEntity WHERE Name LIKE '%(" + port + ")%'");
+                using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(pnp))
+                {
+                    foreach (ManagementObject obj2 in searcher.Get())
+                    {
+                        var name = obj2.Properties["Name"].Value?.ToString();
+                        // "(COM5)" and not "(COM50)"
+                        if (!string.IsNullOrEmpty(name) &&
+                            name.EndsWith("(" + port + ")", StringComparison.OrdinalIgnoreCase))
+                            return name;
+                    }
+                }
+            }
+
             return "";
         }
 
@@ -626,7 +717,9 @@ namespace MissionPlanner
 
         private static Assembly CurrentDomain_TypeResolve(object sender, ResolveEventArgs args)
         {
-            log.Debug("TypeResolve Failed: " + args.Name + " from " + args.RequestingAssembly);
+            // the Mono checks (Type.GetType("Mono.Runtime")) fail on Windows by design, well over a hundred times a launch
+            if (args.Name != "Mono.Runtime")
+                log.Debug("TypeResolve Failed: " + args.Name + " from " + args.RequestingAssembly);
             return null;
         }
 
@@ -652,6 +745,20 @@ namespace MissionPlanner
 
         static void CleanupFiles()
         {
+            try
+            {
+                // upstream's example plugins, compiled at every launch, are no longer shipped; an update leaves an
+                // install's copies, so they go here
+                var plugins = Settings.GetRunningDirectory() + "plugins";
+                if (Directory.Exists(plugins))
+                    foreach (var example in Directory.GetFiles(plugins, "example*.cs"))
+                        File.Delete(example);
+            }
+            catch (Exception ex)
+            {
+                log.Info("Couldn't remove the example plugins: " + ex.Message);
+            }
+
             try
             {
                 //cleanup bad file
