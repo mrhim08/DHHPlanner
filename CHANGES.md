@@ -39,7 +39,9 @@ A **DHH** tab in the Flight Data screen, driven by an aircraft profile:
   sensor, vibration, PreArm) plus manual items. ARM is only available when everything passes;
   manual ticks reset after every flight and on disconnect.
 - **Parameter check.** Compares the vehicle with the profile's preset, shows each difference and can
-  write the preset (never while armed) after listing every change.
+  write the preset (never while armed) after listing every change. Parameters the vehicle does not list
+  (for example BATT_FS_* while BATT_MONITOR is 0) are written by name too; any the vehicle does not
+  confirm are reported as needing a reboot.
 
 ---
 

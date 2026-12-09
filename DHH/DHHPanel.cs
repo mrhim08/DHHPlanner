@@ -1290,11 +1290,14 @@ namespace DHH.Planner
 
             bool reqOnly = !s.ProfileMatch;
             var src = reqOnly ? s.ReqRows : s.Rows;
-            var todo = src.Where(r => !r.Ok && r.VehicleName != null).ToList();
-            int missing = src.Count(r => !r.Ok && r.VehicleName == null);
-            if (todo.Count == 0)
+            var plan = PresetApply.Build(src.Select(r => new PresetApply.Item
+                { Name = r.Name, VehicleName = r.VehicleName, PresetValue = r.PresetValue, VehicleValue = r.VehicleValue, Ok = r.Ok }));
+            var todo = plan.Listed;
+            var byName = plan.ByName;
+            int total = todo.Count + byName.Count;
+            if (total == 0)
             {
-                SetMsg("Không có tham số nào cần ghi" + (missing > 0 ? " (" + missing + " tham số thiếu trên máy bay)." : "."), missing > 0);
+                SetMsg("Không có tham số nào cần ghi.", false);
                 return;
             }
 
@@ -1308,10 +1311,16 @@ namespace DHH.Planner
                 sb.AppendLine("Sau đó cần REBOOT máy bay, rồi bấm 'Áp preset' lần thứ hai để ghi phần còn lại.");
             }
             sb.AppendLine();
-            sb.AppendLine("Ghi " + todo.Count + " tham số (cũ → mới):");
+            sb.AppendLine("Ghi " + total + " tham số (cũ → mới):");
             foreach (var r in todo)
                 sb.AppendLine("  " + r.VehicleName + ": " + (r.VehicleValue.HasValue ? Num(r.VehicleValue.Value) : "-") + " → " + Num(r.PresetValue));
-            if (missing > 0) sb.AppendLine("(" + missing + " tham số thiếu trên máy bay sẽ bị bỏ qua)");
+            if (byName.Count > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine("Ghi theo tên (máy bay không liệt kê, có thể cần reboot hoặc bật tính năng liên quan mới có hiệu lực):");
+                foreach (var r in byName)
+                    sb.AppendLine("  " + r.Name + ": - → " + Num(r.PresetValue));
+            }
 
             busy = true;
             ApplyGating(s);
@@ -1333,23 +1342,24 @@ namespace DHH.Planner
             }
 
             var sys = s.SysId; var comp = s.CompId;
-            SetMsg("Đang ghi " + todo.Count + " tham số...", false);
+            SetMsg("Đang ghi " + total + " tham số...", false);
             Task.Run(() =>
             {
-                int okc = 0, fail = 0;
                 try
                 {
-                    foreach (var r in todo)
-                    {
-                        if (MainV2.comPort.MAV.cs.armed) { fail += 1; break; }
-                        try
-                        {
-                            if (MainV2.comPort.setParam(sys, comp, r.VehicleName, r.PresetValue, false)) okc++; else fail++;
-                        }
-                        catch (Exception ex) { Log("setParam " + r.VehicleName, ex); fail++; }
-                    }
+                    var res = PresetApply.Execute(plan,
+                        () => MainV2.comPort.MAV.cs.armed,
+                        // setParam refuses names not in the vehicle list: those go by PARAM_SET by name (ParamWriteByName)
+                        PresetApply.RouteSetter(
+                            name => MainV2.comPort.MAVlist[sys, comp].param.ContainsKey(name),
+                            (name, value) => MainV2.comPort.setParam(sys, comp, name, value, false),
+                            (name, value) => ParamWriteByName.Run(new Dictionary<string, double> { { name, value } },
+                                (batch, pass) => ParamWriteByName.WriteBatch(MainV2.comPort, sys, comp, batch, pass, () => false)).Written),
+                        (name, ex) => Log("setParam " + name, ex));
+                    int okc = res.Ok, fail = res.Fail, reboot = res.NeedsReboot.Count;
                     SetMsg("Áp preset xong: " + okc + " thành công, " + fail + " thất bại."
-                           + (reqOnly && fail == 0 ? " Hãy REBOOT máy bay rồi áp preset lần nữa." : ""), fail > 0);
+                           + (reboot > 0 ? " " + reboot + " tham số cần reboot máy bay để có hiệu lực: " + string.Join(", ", res.NeedsReboot) + "." : "")
+                           + (reqOnly && fail == 0 ? " Hãy REBOOT máy bay rồi áp preset lần nữa." : ""), fail > 0 || reboot > 0);
                 }
                 finally
                 {
