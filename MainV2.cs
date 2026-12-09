@@ -5426,7 +5426,7 @@ namespace MissionPlanner
         {
             try
             {
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://ardupilot.org/?utm_source=Menu&utm_campaign=MP") { UseShellExecute = true });
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://github.com/mrhim08/DHHPlanner") { UseShellExecute = true });
             }
             catch
             {

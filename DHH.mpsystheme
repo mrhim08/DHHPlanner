@@ -29,7 +29,7 @@
     </ThemeColor>
     <ThemeColor>
       <strColorItemName>Button Background top</strColorItemName>
-      <clrColor Web="#1565C0" />
+      <clrColor Web="#0F5CA7" />
       <strVariableName>ButBG</strVariableName>
     </ThemeColor>
     <ThemeColor>
@@ -49,17 +49,17 @@
     </ThemeColor>
     <ThemeColor>
       <strColorItemName>ProgressBar Outline</strColorItemName>
-      <clrColor Web="#64B5F6" />
+      <clrColor Web="#00B8FF" />
       <strVariableName>ProgressBarOutlineColor</strVariableName>
     </ThemeColor>
     <ThemeColor>
       <strColorItemName>BannerColor1</strColorItemName>
-      <clrColor Web="#0D2F5A" />
+      <clrColor Web="#08365F" />
       <strVariableName>BannerColor1</strVariableName>
     </ThemeColor>
     <ThemeColor>
       <strColorItemName>BannerColor2</strColorItemName>
-      <clrColor Web="#1E88E5" />
+      <clrColor Web="#F79421" />
       <strVariableName>BannerColor2</strVariableName>
     </ThemeColor>
     <ThemeColor>

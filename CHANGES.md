@@ -17,7 +17,7 @@ can sit beside it.
 `DHH.mpsystheme` is the default theme for new installs.
 
 ## Logos and icons
-Splash image is a DHHPlanner placeholder; the application icon and main-menu logo are the stock ArduPilot ones until DHH has a logo of its own. Plane and copter map icons are the generic ones (TitanPlanner's Tornado/Proton are not used).
+DHHPlanner has its own application icon, main-menu logo (a click opens the DHHPlanner GitHub page) and splash screen, and the default theme uses the DHH blue and orange accents. Plane and copter map icons are the generic ones (TitanPlanner's Tornado/Proton are not used).
 
 ## Updates and installer
 The in-app updater reads GitHub Releases of `mrhim08/DHHPlanner` (`development-build`, `DHHPlanner-<version>`). The installer only ever upgrades DHHPlanner; it never touches an installed Mission Planner or TitanPlanner, and no settings are imported from either.

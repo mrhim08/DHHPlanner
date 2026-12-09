@@ -14,10 +14,11 @@ DHH-owned: neither Titan nor upstream touches it, so keep fork knowledge here, n
 | Company | DHH RC Lab | `Properties/AssemblyInfo.cs`, `MissionPlanner.csproj` metadata, `wix/Program.cs` Manufacturer |
 | MSI UpgradeCode | own GUID, never reuse upstream's | `wix/Program.cs` |
 | Exe name | still `MissionPlanner.exe` (on purpose: fewer upstream conflicts; Updater depends on it) | — |
-| Default theme | `DHH.mpsystheme` (palette is a placeholder until the official brand colours arrive) | repo root, `MainV2.cs`, `Utilities/ThemeManager.cs` |
+| Default theme | `DHH.mpsystheme` (Brand Rev04 palette: blue `#0F5CA7`, orange `#F79421`, banner `#08365F`, outline `#00B8FF`) | repo root, `MainV2.cs`, `Utilities/ThemeManager.cs` |
 | App self-update | GitHub Releases of `mrhim08/DHHPlanner` | `app.config` `UpdateLocation*` keys, `Utilities/Update.cs` |
 | First-run defaults | `HandleDhhEditionUpgrade()` runs once (setting `dhh_edition`): DHH theme and the Params/Video/Tuning/Inspector tabs shown | `Program.cs` |
-| Splash | `dhh_logo.png` (1920x1200 placeholder, embedded in `Splash.resx` as `dhhLogo.Image`); "Version: DHH x.y" | `Splash.cs`, `Splash.Designer.cs`, `Splash.resx` |
+| Splash | `dhh_logo.png` (Rev04 splash, 1280x800, embedded in `Splash.resx` as `dhhLogo.Image`; the form is 640x400, the version and credit labels sit in the bottom strip); "Version: DHH x.y" | `Splash.cs`, `Splash.Designer.cs`, `Splash.resx` |
+| Brand images | From the DHHPlanner Brand Rev04 pack (blue icon-light, dark horizontal logo, dark splash); the 16/24/32 px icon entries come from the owner's hand-drawn "DH" small icons, recolored to `#0F5CA7`. App icon: `mpdesktop.ico` (16/24/32/48/64/128/256), `mpdesktop44.png`, `mpdesktop150.png`. Main-menu logo (600x94, click opens the GitHub repo): `Resources/0d92fed790a3a70170e61a86db103f399a595c70.png` (`Properties/Resources.resx`, used in `MainV2.cs`) | repo root, `Resources/` |
 | Network identity | ADS-B User-Agent `DHHPlanner` plus placeholder contact `dhhplanner@users.noreply.github.com` (adsb.lol wants contact info; replace with a monitored address) | `ExtLibs/Utilities/adsb.cs` |
 | Offline map pack | writes tag `DHHPlanner.OfflineMapPack`; the reader does not check the tag, so Titan packs load | `Utilities/OfflineMapPack.cs` |
 | Credits | Michael Oborne copyright kept; no Titan personal credits in assembly metadata (`HUD.cs` header still says "Modified by Mohammad Adib": GPL notice, keep) | `Properties/AssemblyInfo.cs` |
@@ -73,13 +74,12 @@ the application self-update keys point at DHH.
 - `MainV2.cs` Windows XP branch still sets update URLs to `firmware.ardupilot.org/MissionPlanner/xp/`.
 - The tlog thumbnail shell handler (CLSID in `wix/Program.cs`, cache in
   `ProgramData\Mission Planner\tlogimagecache`) is shared with stock Mission Planner.
-- Branding is still placeholder: app icon (`mpdesktop.ico`, `mpdesktop44/150.png`) is upstream's ArduPilot icon,
-  main-menu logo is upstream's, splash is a generated text PNG, theme colours are placeholders. Plane/copter
+- Branding: app icon, menu logo, splash and theme colors are DHH's (see "Product identity"). Plane/copter
   map icons are upstream's generic images (`Resources/planetracker.png`, `quad2.png`) drawn by Titan's marker code;
   check the size looks right. Titan's tab icons and `Resources/acc_*.png` calibration pictures are Titan-made art
   (the PNGs carry a Titan developer's local file path in their metadata); replace them when DHH has its own.
 - ADS-B: `API_CONTACT` in `ExtLibs/Utilities/adsb.cs` is a placeholder (`dhhplanner@users.noreply.github.com`); set a monitored address.
-- Splash form has no window icon (`$this.Icon` resource dropped with the logo swap; harmless). Main-menu logo click still opens ardupilot.org.
+- Splash form has no window icon (`$this.Icon` resource dropped with the logo swap; harmless).
 - File associations `.tlog`/`.log`/`.dfbin`: whichever of DHHPlanner / Mission Planner / TitanPlanner is installed last owns them.
 - Android/linux/mac workflows only run or publish in the ArduPilot repository.
 
