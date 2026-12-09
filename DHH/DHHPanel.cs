@@ -53,7 +53,8 @@ namespace DHH.Planner
                 EnsureTabSetting();
 
                 Host.MainForm.FlightData.TabListOriginal.Add(tab);
-                Host.MainForm.FlightData.tabControlactions.TabPages.Insert(0, tab);
+                // Plugin nap sau khi FlightData da dung tab: dung lai danh sach tab hien thi tu TabListOriginal (khong Insert truc tiep -> khong trung tab)
+                RefreshFlightDataTabs();
 
                 ThemeManager.ApplyThemeTo(tab);
                 ui.AfterThemed();
@@ -64,6 +65,22 @@ namespace DHH.Planner
                 DHHControl.Log("Loaded", ex);
             }
             return true;
+        }
+
+        private void RefreshFlightDataTabs()
+        {
+            try
+            {
+                var form = Host.MainForm;
+                if (form.InvokeRequired)
+                    form.BeginInvoke((Action)(() => form.FlightData.updateDisplayView()));
+                else
+                    form.FlightData.updateDisplayView();
+            }
+            catch (Exception ex)
+            {
+                DHHControl.Log("RefreshFlightDataTabs", ex);
+            }
         }
 
         // Giong OpenDroneID2.forceSettings: neu khong co ten tab trong setting thi tab bi an o lan khoi dong sau.
