@@ -413,10 +413,10 @@ Behaviour that differs from upstream because the fork fixed it:
 # Auto-Update Pipeline
 
 ## CI Workflow
-GitHub Actions builds Release and Debug, packages an MSI (`TitanPlanner-Installer.msi`) and zip, computes `checksums.txt` and `version.txt`, and publishes:
+GitHub Actions builds Release and Debug, packages an MSI (`DHHPlanner-Installer.msi`) and zip, computes `checksums.txt` and `version.txt`, and publishes:
 - A **`development-build`** prerelease on every push to `development`
-- A **`TitanPlanner-<version>`** stable release on every push to `master`
-- Each release's notes list every commit since the last `TitanPlanner-*` release (for the development build, everything it has that the newest release doesn't, so they read as the next release's would), with the fork's commits first and the commits brought in from upstream in a collapsed section. The same notes are published as the release's `ChangeLog.txt`. `.github/scripts/release-notes.sh <development|master>` previews them locally
+- A **`DHHPlanner-<version>`** stable release on every push to `master`
+- Each release's notes list every commit since the last `DHHPlanner-*` release (for the development build, everything it has that the newest release doesn't, so they read as the next release's would), with the fork's commits first and the commits brought in from upstream in a collapsed section. The same notes are published as the release's `ChangeLog.txt`. `.github/scripts/release-notes.sh <development|master>` previews them locally
 - Upstream's Linux and macOS workflows build here too, but their `linux-latest` / `osxlatest` prereleases are only published from the ArduPilot repository, so this fork's Releases page stays limited to the two channels above
 
 ## In-App Updater
@@ -432,7 +432,7 @@ The MSI installs **DHHPlanner** as a product of its own: `Program Files (x86)\DH
 The MSI only upgrades DHHPlanner (same upgrade code): installing a newer MSI replaces an older DHHPlanner install. It does not look for or remove stock Mission Planner or TitanPlanner, which stay installed alongside.
 
 ## Its Own Data Folders
-Settings, logs, map tiles, offline maps, elevation data and caches live in `ProgramData\TitanPlanner` and `Documents\TitanPlanner` instead of the `Mission Planner` folders shared with stock Mission Planner. On first launch TitanPlanner copies everything over from the `Mission Planner` folders: settings and configuration profiles before startup continues, and the rest (which can be gigabytes of map tiles) on a low-priority background thread that resumes on the next launch if interrupted. Nothing is moved or deleted, files already in the new folders are never overwritten, and if the disk lacks space for the copy it says so and retries on a later launch.
+Settings, logs, map tiles, offline maps, elevation data and caches live in `ProgramData\DHHPlanner` and `Documents\DHHPlanner`, separate from the `Mission Planner` folders. Nothing is imported from Mission Planner or TitanPlanner folders.
 
 ---
 
