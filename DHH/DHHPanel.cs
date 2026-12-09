@@ -52,11 +52,12 @@ namespace DHH.Planner
 
                 EnsureTabSetting();
 
+                // Ap theme khi ui con nam trong tab: ThemedTabStrip.AddTab se dua control ra khoi tab khi updateDisplayView chay
+                ThemeManager.ApplyThemeTo(tab);
                 Host.MainForm.FlightData.TabListOriginal.Add(tab);
                 // Plugin nap sau khi FlightData da dung tab: dung lai danh sach tab hien thi tu TabListOriginal (khong Insert truc tiep -> khong trung tab)
                 RefreshFlightDataTabs();
 
-                ThemeManager.ApplyThemeTo(tab);
                 ui.AfterThemed();
                 ui.LoadProfilesSafe();
             }
