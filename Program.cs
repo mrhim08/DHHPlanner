@@ -761,6 +761,20 @@ namespace MissionPlanner
 
             try
             {
+                // the eCobra profile is an unconfirmed draft and is no longer shipped; an update leaves an install's
+                // copy, so it goes here (only the folder beside the application, never the user data folder).
+                // Remove this block when a confirmed eCobra profile ships in dhh-aircraft again.
+                var draft = Settings.GetRunningDirectory() + @"dhh-aircraft\ecobra";
+                if (Directory.Exists(draft))
+                    Directory.Delete(draft, true);
+            }
+            catch (Exception ex)
+            {
+                log.Info("Couldn't remove the draft eCobra profile: " + ex.Message);
+            }
+
+            try
+            {
                 //cleanup bad file
                 string file = Settings.GetRunningDirectory() +
                               @"LogAnalyzer\tests\TestUnderpowered.py";

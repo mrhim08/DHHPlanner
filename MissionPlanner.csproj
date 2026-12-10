@@ -714,6 +714,7 @@
     <None Update="DHH.mpsystheme">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
+    <!-- Only confirmed aircraft profiles go in DHH\dhh-aircraft; unconfirmed drafts live in DHH\profiles-draft and are not packaged. -->
     <None Update="DHH\dhh-aircraft\**">
       <Link>$([System.String]::new('%(Identity)').Substring(4))</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

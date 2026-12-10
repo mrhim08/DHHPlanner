@@ -28,9 +28,11 @@ The in-app updater reads GitHub Releases of `mrhim08/DHHPlanner` (`development-b
 
 A **DHH** tab in the Flight Data screen, driven by an aircraft profile:
 
-- **Aircraft profiles.** Each aircraft (first: eCobra VTOL QuadPlane) is a folder with its operator
-  modes, preflight checklist, warning limits and parameter preset. The profile matching the
-  connected vehicle is picked automatically; it can also be chosen by hand.
+- **Aircraft profiles.** Each aircraft is a folder with its operator modes, preflight checklist,
+  warning limits and parameter preset. The profile matching the connected vehicle is picked
+  automatically; it can also be chosen by hand. No profile ships with the application yet: put
+  one in `<data folder>\dhh-aircraft\<id>\`. Without a profile the tab says so, and Apply preset
+  stays disabled.
 - **VTOL status.** Multicopter / fixed-wing / transition state, landed state, mode, airspeed against
   the minimum airspeed, low-airspeed and Q_ASSIST warnings.
 - **Operator mode buttons.** Large buttons for the profile's modes only; VTOL and fixed-wing modes in

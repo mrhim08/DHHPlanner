@@ -528,7 +528,7 @@ namespace DHH.Planner
                     root0 = Path.Combine(Settings.GetRunningDirectory(), "dhh-aircraft");
                 if (!Directory.Exists(root0))
                 {
-                    err.AppendLine("Không tìm thấy thư mục hồ sơ: " + root0);
+                    err.AppendLine("Chưa có hồ sơ máy bay. Đặt hồ sơ vào " + Path.Combine(Settings.GetUserDataDirectory(), "dhh-aircraft"));
                 }
                 else
                 {
@@ -540,7 +540,7 @@ namespace DHH.Planner
                         catch (Exception ex) { err.AppendLine(Path.GetFileName(d) + ": " + ex.Message); Log("Profile " + d, ex); }
                     }
                     if (profiles.Count == 0 && err.Length == 0)
-                        err.AppendLine("Không có hồ sơ nào trong " + root0);
+                        err.AppendLine("Chưa có hồ sơ máy bay trong " + root0);
                 }
                 loadErrors = err.ToString().Trim();
 

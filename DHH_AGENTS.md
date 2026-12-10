@@ -37,7 +37,7 @@ the application self-update keys point at DHH.
 | Feature | Files |
 |---|---|
 | DHH panel (FlightData tab "DHH"): VTOL state, operator mode buttons, preflight checklist gating ARM, parameter-vs-preset check | `DHH/DHHPanel.cs` (compiled into the exe, desktop only) |
-| Aircraft profiles (first: eCobra VTOL QuadPlane) | `DHH/dhh-aircraft/<id>/profile.json`, `checklist.json`, `params/*.param`; copied to the output as `dhh-aircraft\`; a folder of the same name in the user data dir overrides it |
+| Aircraft profiles | Confirmed profiles: `DHH/dhh-aircraft/<id>/profile.json`, `checklist.json`, `params/*.param`, copied to the output as `dhh-aircraft\` (none yet); a folder of the same name in the user data dir overrides it. Unconfirmed drafts (eCobra) live in `DHH/profiles-draft/<id>/`, are not packaged, and `Program.CleanupFiles` deletes an install's old `dhh-aircraft\ecobra`. Only move a profile into `DHH/dhh-aircraft/` once the design team confirms it, and then remove the eCobra delete block in `Program.CleanupFiles` |
 
 ### DHH panel safety rules (do not weaken)
 - ARM is enabled only with a live link (packet < 2 s old), disarmed, every auto check passing,
@@ -62,7 +62,7 @@ the application self-update keys point at DHH.
 
 ## Known gaps (to do before the first release)
 - Release packaging: the CI zip (`7z a ... *`) and the MSI (`wix/Program.cs`) now include
-  `dhh-aircraft/**/params/*.param`; the legacy `create.bat` 7z line re-adds `dhh-aircraft` after its `*.param`
+  `dhh-aircraft/**/params/*.param`; no profile is packaged yet; the legacy `create.bat` 7z line re-adds `dhh-aircraft` after its `*.param`
   exclusion. Not yet exercised on a real CI run.
 - `.github/workflows/main.yml` publishes `DHHPlanner.zip`, `DHHPlanner-Installer.msi`, `version.txt`, `checksums.txt`
   to `development-build` (push to `development`) and `DHHPlanner-<version>` (push to `master`) of
