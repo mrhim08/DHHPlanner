@@ -144,8 +144,9 @@ in short user-facing lines, so a reader can quickly see the major features and f
 causes, timings, implementation details and history (no "no longer", "used to", "was removed");
 the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
 
-- **Upstream sync.** `upstream` = `ArduPilot/MissionPlanner`. Merge `upstream/master` into
-  `development`, resolve conflicts in favour of the fork's UI (HUD layout, `FlightDataActions`,
+- **Upstream sync.** The only update source is `titan` = `Titan-Dynamics/TitanPlanner`. Merge `titan/development` into
+  `development` (it carries ArduPilot's changes); do not merge `upstream/master` (ArduPilot/MissionPlanner) directly. A Mission Planner fix
+  needed sooner is cherry-picked as one commit and noted in `CHANGES.md`. Resolve conflicts in favour of the fork's UI (HUD layout, `FlightDataActions`,
   Motor Setup, Battery Monitor, Radio Calibration, themed tabs) while taking upstream's fixes,
   then update the "Upstream Base" section of `CHANGES.md` (the date, and upstream capabilities users
   may notice). Upstream's Servo/Relay and Aux Function tabs are boxes in `FlightDataActions` here, and the

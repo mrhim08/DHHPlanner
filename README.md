@@ -1,72 +1,58 @@
-# DHHPlanner - DHH RC Lab edition of Mission Planner
+# DHHPlanner
 
-DHHPlanner is the ground control station of DHH RC Lab. It is based on [TitanPlanner](https://github.com/Titan-Dynamics/TitanPlanner) (Titan Dynamics), which is itself based on [ArduPilot Mission Planner](https://github.com/ArduPilot/MissionPlanner) by Michael Oborne and contributors. All three are licensed under the GNU GPLv3. DHHPlanner inherits TitanPlanner's reworked UI and adds the built-in DHH flight panel and aircraft profiles, a DHH default theme, and its own settings folder so it can be installed side by side with stock Mission Planner.
+DHHPlanner is the ground control station (GCS) of DHH RC Lab for ArduPilot vehicles. It is based on [TitanPlanner](https://github.com/Titan-Dynamics/TitanPlanner) by Titan Dynamics, which is itself a fork of [ArduPilot Mission Planner](https://github.com/ArduPilot/MissionPlanner) by Michael Oborne and contributors. It keeps TitanPlanner's reworked interface and adds a built-in DHH flight panel with aircraft profiles, a DHH theme and branding, and its own settings folder, so it installs side by side with Mission Planner and TitanPlanner.
 
----
+## Download
 
-## Enhancements
+Windows only. Both downloads include an MSI installer (`DHHPlanner-Installer.msi`) and a zip (`DHHPlanner.zip`).
 
-Inherited from TitanPlanner: considerable UI/UX upgrades, a reworked HUD, a real-time 3D map with vehicle rendering (and ADSB), an overhauled parameter editor and tab layout, a Betaflight-style motor setup, USB auto-connect, offline map packs for air-gapped planning, a one-click fixed wing autoland sequence, several aircraft flown from one ground station with a stacked orbit command, and dozens of large improvements throughout the app.
+- **Latest release** (stable): https://github.com/mrhim08/DHHPlanner/releases/latest
+- **Development build** (prerelease, rebuilt on every push to `development`): https://github.com/mrhim08/DHHPlanner/releases/tag/development-build
 
-**See [CHANGES.md](CHANGES.md) for the full list of features and fixes added in this fork.**
+The installed app checks these releases for updates. DHHPlanner keeps its settings in its own folders (`Documents\DHHPlanner`, `ProgramData\DHHPlanner`) and does not import settings from Mission Planner or TitanPlanner.
 
----
+## Main features
 
-## Installation
+- The DHH panel, a tab in the Flight Data screen: VTOL status, operator mode buttons, a preflight checklist that gates ARM, and a check of the vehicle's parameters against an aircraft profile's preset.
+- TitanPlanner's reworked HUD, 3D map, parameter editor, Motor Setup, USB auto-connect, offline map packs, fixed-wing autoland sequence and multi-aircraft tools.
+- DHH branding: icon, splash screen and default theme.
+- Self-update from this repository's releases.
 
-### Windows (Recommended)
+See [CHANGES.md](CHANGES.md) for the full list.
 
-Grab the latest installer from [Releases](https://github.com/mrhim08/DHHPlanner/releases/latest). The app will notify you on updates from then on.
+## Aircraft profiles
 
-### Building from Source
+An aircraft profile holds an aircraft's operator modes, preflight checklist, warning limits and parameter preset. No profile ships with the application yet. To use one, put it in `<data folder>\dhh-aircraft\<id>\` (the data folder is `Documents\DHHPlanner`). Without a profile the DHH tab says so and Apply preset stays disabled. A draft eCobra profile is kept in [DHH/profiles-draft](DHH/profiles-draft) and is not confirmed.
 
-Requires Visual Studio 2022.
+## Build from source
 
-```bash
+Requires Windows, Visual Studio 2022 and MSBuild (see `AGENTS.md`).
+
+```bat
 git clone https://github.com/mrhim08/DHHPlanner.git
 cd DHHPlanner
 git submodule update --init
+.nuget\nuget.exe restore MissionPlanner.sln
+msbuild -v:m -restore -t:Build -p:Configuration=Release MissionPlanner.sln
 ```
 
-Open `MissionPlanner.sln` in Visual Studio 2022 and Build.
+The output is in `bin\Release\net461\`. To run the MAVLink tests CI runs, see the Tests section of `AGENTS.md`. Contributors should read `AGENTS.md` and `DHH_AGENTS.md` first.
 
-### Linux (Mono)
+## Branches and upstream
 
-```bash
-sudo apt install mono-complete mono-runtime libmono-system-windows-forms4.0-cil \
-    libmono-system-core4.0-cil libmono-winforms4.0-cil libmono-corlib4.0-cil \
-    libmono-system-management4.0-cil libmono-system-xml-linq4.0-cil
+- `development`: work in progress. Each push publishes the `development-build` prerelease.
+- `master`: releases. Each push publishes a `DHHPlanner-<version>` release.
 
-mono MissionPlanner.exe
-```
+TitanPlanner (`Titan-Dynamics/TitanPlanner`, branch `development`) is the only upstream source of updates; it brings in ArduPilot Mission Planner changes itself. DHHPlanner does not merge ArduPilot/MissionPlanner directly. When a Mission Planner fix is needed before TitanPlanner has it, that commit is cherry-picked and listed in `CHANGES.md`.
 
-See [Linux/README.md](Linux/README.md) for the upstream build (`./Linux/build.sh`) and launch (`./Linux/run.sh`) scripts. The prebuilt Linux and macOS downloads that document links to are published by upstream only; this fork ships Windows releases.
+## Bugs and contact
 
----
+Report bugs and requests as [GitHub issues](https://github.com/mrhim08/DHHPlanner/issues). For other contact: dhhobbiesvietnam@gmail.com.
 
-## Platform Support
+## License and credits
 
-| Platform | Status |
-|----------|--------|
-| Windows | ✅ Full Support |
-| Linux (Mono) | ⚠️ WIP |
-| macOS | ⚠️ WIP |
-| Android | ⚠️ WIP |
-| iOS | ⚠️ WIP |
+DHHPlanner is free software under the GNU GPLv3; see [COPYING.txt](COPYING.txt).
 
----
-
-## Data Sources
-
-- Live ADS-B traffic: [adsb.fi](https://adsb.fi) open data (personal, non-commercial use)
-- Motor frame diagrams: [ArduPilot documentation](https://ardupilot.org/copter/docs/connect-escs-and-motors.html) (CC BY-SA 3.0), shipped in `MotorFrames/`
-
-## Upstream
-
-- Upstream repository: https://github.com/ArduPilot/MissionPlanner
-- ArduPilot website: http://ardupilot.org/planner/
-- Forum: http://discuss.ardupilot.org/c/ground-control-software/mission-planner
-
-## License
-
-See [COPYING.txt](COPYING.txt).
+- Mission Planner: Michael Oborne and the [ArduPilot](https://ardupilot.org) contributors.
+- TitanPlanner: [Titan Dynamics](https://github.com/Titan-Dynamics/TitanPlanner).
+- Live ADS-B traffic: [adsb.fi](https://adsb.fi) open data (personal, non-commercial use). Motor frame diagrams: [ArduPilot documentation](https://ardupilot.org/copter/docs/connect-escs-and-motors.html) (CC BY-SA 3.0).

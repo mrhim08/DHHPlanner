@@ -49,9 +49,10 @@ the application self-update keys point at DHH.
   plugin can never crash the app.
 
 ## Upstream sync
-- Remotes: `titan` = `Titan-Dynamics/TitanPlanner`, `upstream` = `ArduPilot/MissionPlanner`; work on `development`.
-- Normal flow: merge `titan/development` into `development` (Titan merges ArduPilot regularly, so this brings
-  both). Merge `upstream/master` directly only when an ArduPilot fix is needed before Titan has it.
+- Remotes: `titan` = `Titan-Dynamics/TitanPlanner`, `upstream` = `ArduPilot/MissionPlanner` (kept to read and cherry-pick from); work on `development`.
+- The only update source is `titan/development`: merge it into `development` (Titan merges ArduPilot regularly, so this brings
+  both). Never merge `upstream/master` or Mission Planner directly. When a Mission Planner fix is needed before Titan has it,
+  cherry-pick that commit alone and add a line for it to `CHANGES.md` (Reliability Fixes Over Upstream, naming the PR or commit).
 - Conflict rule: **DHH identity, Titan UI, upstream fixes.** Keep DHH's name/GUIDs/URLs/theme/logos, keep
   Titan's UI and features, take upstream's fixes. Re-check every row of "Product identity" afterwards, and
   re-run `git grep -n -i -E "titan|titanuas|titandynamics"` for identity that crept back in (Titan's logos,
