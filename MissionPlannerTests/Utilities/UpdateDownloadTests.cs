@@ -440,17 +440,18 @@ namespace MissionPlanner.Utilities.Tests
         }
 
         private static void ZipRunAndFile(RangeServer server, out UpdateDownload.ZipRun run,
-            out Dictionary<UpdateDownload.ZipEntryInfo, UpdateDownload.ListedFile> wanted, out byte[] bytes)
+            out Dictionary<UpdateDownload.ZipEntryInfo, UpdateDownload.ListedFile> wanted, out byte[] bytes,
+            string name = "version.txt")
         {
-            var entry = ReadDirectory(server.Zip).Single(a => a.Name == "version.txt");
-            bytes = Files()["version.txt"];
+            var entry = ReadDirectory(server.Zip).Single(a => a.Name == name);
+            bytes = Files()[name];
             string hash;
             using (var md5 = System.Security.Cryptography.MD5.Create())
                 hash = BitConverter.ToString(md5.ComputeHash(bytes)).Replace("-", "").ToLower();
             run = UpdateDownload.PlanRuns(new[] {entry}, 0, UpdateDownload.MaxRun).Single();
             wanted = new Dictionary<UpdateDownload.ZipEntryInfo, UpdateDownload.ListedFile>
             {
-                {entry, new UpdateDownload.ListedFile {File = "version.txt", Hash = hash}}
+                {entry, new UpdateDownload.ListedFile {File = name, Hash = hash}}
             };
         }
 
@@ -471,20 +472,135 @@ namespace MissionPlanner.Utilities.Tests
             }
         }
 
-        // the two private steps, reached by name: the seam (SendRange, Wait) is all the test replaces
+        // the two internal steps (InternalsVisibleTo): the seam (SendRange, Wait) is all the test replaces
         private static void InvokeFetchRun(UpdateDownload download, UpdateDownload.ZipRun run,
             Dictionary<UpdateDownload.ZipEntryInfo, UpdateDownload.ListedFile> wanted, CancellationToken cancel)
         {
-            typeof(UpdateDownload).GetMethod("FetchRun", BindingFlags.Instance | BindingFlags.NonPublic)
-                .Invoke(download, new object[] {run, wanted, cancel});
+            download.FetchRun(run, wanted, cancel);
         }
 
         private static List<UpdateDownload.ZipEntryInfo> InvokeReadDirectory(UpdateDownload download,
             CancellationToken cancel)
         {
-            return (List<UpdateDownload.ZipEntryInfo>) typeof(UpdateDownload)
-                .GetMethod("ReadDirectory", BindingFlags.Instance | BindingFlags.NonPublic)
-                .Invoke(download, new object[] {cancel});
+            return download.ReadDirectory(cancel);
+        }
+
+        [TestMethod]
+        public void ADiskThatFillsWhileWritingFailsAtOnceWithoutWaiting()
+        {
+            var server = new RangeServer(Zip(Files(), true));
+            using (var folder = new TempFolder())
+            {
+                var download = server.Download(folder.Path);
+                download.OpenTarget = path => new BrokenTarget(failOnWrite: true);
+                ZipRunAndFile(server, out var run, out var wanted, out _, "plugins/a.dll");
+
+                Exception error = Capture(() => InvokeFetchRun(download, run, wanted, CancellationToken.None));
+
+                Assert.IsInstanceOfType(error, typeof(IOException));
+                Assert.AreEqual("There is not enough space on the disk.", error.Message);
+                Assert.AreEqual(0, server.Waits.Count, "waits");
+                Assert.AreEqual(1, server.Calls.Count, "tries");
+            }
+        }
+
+        [TestMethod]
+        public void ADiskThatFillsWhileClosingAFileFailsAtOnceWithoutWaiting()
+        {
+            var server = new RangeServer(Zip(Files(), true));
+            using (var folder = new TempFolder())
+            {
+                var download = server.Download(folder.Path);
+                download.OpenTarget = path => new BrokenTarget(failOnWrite: false);
+                ZipRunAndFile(server, out var run, out var wanted, out _);
+
+                Exception error = Capture(() => InvokeFetchRun(download, run, wanted, CancellationToken.None));
+
+                Assert.IsInstanceOfType(error, typeof(IOException));
+                Assert.AreEqual("There is not enough space on the disk.", error.Message);
+                Assert.AreEqual(0, server.Waits.Count, "waits");
+                Assert.AreEqual(1, server.Calls.Count, "tries");
+            }
+        }
+
+        [TestMethod]
+        public void ARunOfTwoFilesCutShortInTheSecondCountsEachFileOnce()
+        {
+            // the first answer ends 4 bytes short: inside version.txt, after plugins/a.dll came whole
+            var server = new RangeServer(Zip(Files(), true)) {CutLast = 4};
+            using (var folder = new TempFolder())
+            {
+                var download = server.Download(folder.Path);
+                var entries = ReadDirectory(server.Zip);
+                var picked = entries.Where(a => a.Name == "plugins/a.dll" || a.Name == "version.txt").ToList();
+                var wanted = picked.ToDictionary(a => a, a => new UpdateDownload.ListedFile
+                {
+                    File = a.Name,
+                    Hash = Md5(Files()[a.Name])
+                });
+                var run = UpdateDownload.PlanRuns(picked, UpdateDownload.MergeGap, UpdateDownload.MaxRun).Single();
+                Assert.AreEqual(2, run.Entries.Count, "one run of both");
+
+                Exception error = Capture(() => InvokeFetchRun(download, run, wanted, CancellationToken.None));
+
+                Assert.IsNull(error, error?.ToString());
+                Assert.AreEqual(2, server.Calls.Count, "tries");
+                Assert.AreEqual(2, download.FilesDone, "files counted");
+                Assert.AreEqual(run.Length, download.Done, "bytes counted");
+            }
+        }
+
+        private static string Md5(byte[] bytes)
+        {
+            using (var md5 = System.Security.Cryptography.MD5.Create())
+                return BitConverter.ToString(md5.ComputeHash(bytes)).Replace("-", "").ToLower();
+        }
+
+        /// <summary>A file to write to that fails as a full disk does: after a few bytes, or when it is closed.</summary>
+        private class BrokenTarget : Stream
+        {
+            private readonly bool _failOnWrite;
+            private int _writes;
+
+            public BrokenTarget(bool failOnWrite)
+            {
+                _failOnWrite = failOnWrite;
+            }
+
+            private static IOException Full() => new IOException("There is not enough space on the disk.");
+
+            public override void Write(byte[] buffer, int offset, int count)
+            {
+                // the first write goes in, the next finds the disk full
+                if (_failOnWrite && _writes++ > 0)
+                    throw Full();
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                base.Dispose(disposing);
+                if (disposing && !_failOnWrite)
+                    throw Full();
+            }
+
+            public override void Flush()
+            {
+            }
+
+            public override bool CanRead => false;
+            public override bool CanSeek => false;
+            public override bool CanWrite => true;
+            public override long Length => throw new NotSupportedException();
+
+            public override long Position
+            {
+                get => throw new NotSupportedException();
+                set => throw new NotSupportedException();
+            }
+
+            public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
         }
 
         private class TempFolder : IDisposable
@@ -548,6 +664,9 @@ namespace MissionPlanner.Utilities.Tests
             /// <summary>The first answer with a status 206 has only half its bytes.</summary>
             public bool ShortenFirst;
 
+            /// <summary>The first 206 answer lacks this many bytes at its end.</summary>
+            public int CutLast;
+
             private HttpResponseMessage SendText(string url, CancellationToken cancel)
             {
                 GetCalls++;
@@ -566,6 +685,8 @@ namespace MissionPlanner.Utilities.Tests
                 var part = new byte[to - from + 1];
                 if (ShortenFirst && Calls.Count == 1)
                     part = new byte[part.Length / 2];
+                if (CutLast > 0 && Calls.Count == 1)
+                    part = new byte[part.Length - CutLast];
                 Array.Copy(Zip, from, part, 0, part.Length);
                 var response = new HttpResponseMessage(HttpStatusCode.PartialContent)
                 {

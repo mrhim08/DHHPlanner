@@ -191,7 +191,7 @@ namespace MissionPlanner.Utilities
                 FetchRun(run, wanted, cancel);
         }
 
-        private void FetchRun(ZipRun run, Dictionary<ZipEntryInfo, ListedFile> wanted, CancellationToken cancel)
+        internal void FetchRun(ZipRun run, Dictionary<ZipEntryInfo, ListedFile> wanted, CancellationToken cancel)
         {
             var done = Done;
             var files = FilesDone;
@@ -286,11 +286,13 @@ namespace MissionPlanner.Utilities
                                 var path = PathOf(wanted[entry].File) + ".new";
                                 try
                                 {
+                                    if (OpenTarget != null)
+                                        return new LocalStream(OpenTarget(path));
                                     Directory.CreateDirectory(Path.GetDirectoryName(path));
                                     if (File.Exists(path))
                                         File.SetAttributes(path, FileAttributes.Normal);
-                                    return new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None,
-                                        81920);
+                                    return new LocalStream(new FileStream(path, FileMode.Create, FileAccess.Write,
+                                        FileShare.None, 81920));
                                 }
                                 catch (Exception ex)
                                 {
@@ -323,7 +325,7 @@ namespace MissionPlanner.Utilities
         }
 
         /// <summary>Reads the zip's central directory: its last bytes for where it is, then the directory.</summary>
-        private List<ZipEntryInfo> ReadDirectory(CancellationToken cancel)
+        internal List<ZipEntryInfo> ReadDirectory(CancellationToken cancel)
         {
             // the zip's length, from the answer for its first byte
             long length;
@@ -611,6 +613,12 @@ namespace MissionPlanner.Utilities
         /// </summary>
         public Func<TimeSpan, CancellationToken, Task> Wait { get; set; } = Task.Delay;
 
+        /// <summary>
+        /// Opens the file a changed file is written to (its .new path) for writing; null opens it as a file on disk.
+        /// Replaceable so a test can make a write fail.
+        /// </summary>
+        public Func<string, Stream> OpenTarget { get; set; }
+
         private HttpResponseMessage SendRangeToServer(long from, long to, CancellationToken cancel)
         {
             var request = new HttpRequestMessage(HttpMethod.Get, _zipUrl);
@@ -669,7 +677,7 @@ namespace MissionPlanner.Utilities
         /// </summary>
         public Func<string, CancellationToken, HttpResponseMessage> SendGet { get; set; }
 
-        private string GetString(string url, CancellationToken cancel)
+        internal string GetString(string url, CancellationToken cancel)
         {
             return WithTries(url, cancel, () => GetStringOnce(url, cancel));
         }
@@ -723,6 +731,82 @@ namespace MissionPlanner.Utilities
             }
 
             return http;
+        }
+
+        /// <summary>
+        /// The file a changed file is written to: what fails in writing, flushing or closing it is the local disk's
+        /// (marked so <see cref="WithTries"/> doesn't ask the server again), unlike what fails reading the response.
+        /// </summary>
+        private class LocalStream : Stream
+        {
+            private readonly Stream _inner;
+
+            public LocalStream(Stream inner)
+            {
+                _inner = inner;
+            }
+
+            private static void Mark(Exception ex)
+            {
+                ex.Data[LocalKey] = true;
+            }
+
+            public override void Write(byte[] buffer, int offset, int count)
+            {
+                try
+                {
+                    _inner.Write(buffer, offset, count);
+                }
+                catch (Exception ex)
+                {
+                    Mark(ex);
+                    throw;
+                }
+            }
+
+            public override void Flush()
+            {
+                try
+                {
+                    _inner.Flush();
+                }
+                catch (Exception ex)
+                {
+                    Mark(ex);
+                    throw;
+                }
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                try
+                {
+                    if (disposing)
+                        _inner.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    Mark(ex);
+                    throw;
+                }
+
+                base.Dispose(disposing);
+            }
+
+            public override bool CanRead => false;
+            public override bool CanSeek => false;
+            public override bool CanWrite => true;
+            public override long Length => throw new NotSupportedException();
+
+            public override long Position
+            {
+                get => throw new NotSupportedException();
+                set => throw new NotSupportedException();
+            }
+
+            public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
         }
 
         /// <summary>
