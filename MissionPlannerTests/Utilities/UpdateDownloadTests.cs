@@ -255,6 +255,190 @@ namespace MissionPlanner.Utilities.Tests
             }
         }
 
+        // ---- what gets tried again, what is shown while waiting, what ends at once ----
+
+        [TestMethod]
+        public void TheChecksumsListIsTriedAgainAfterA404()
+        {
+            var server = new RangeServer(new byte[0]);
+            server.GetScript.Enqueue(HttpStatusCode.NotFound);
+            using (var folder = new TempFolder())
+            {
+                var download = server.Download(folder.Path);
+                string text = null;
+
+                Exception error = Capture(() => text = InvokeGetString(download, CancellationToken.None));
+
+                Assert.IsNull(error, "a 404 that passes should not fail the list: " + error);
+                Assert.AreEqual("0123abcd  net461/a.dll", text);
+                CollectionAssert.AreEqual(Seconds(2), server.Waits, "waits between the tries");
+                Assert.AreEqual(2, server.GetCalls, "tries");
+            }
+        }
+
+        [TestMethod]
+        public void TheChecksumsListThatAlways404sGivesUpWithTheStillPublishingMessage()
+        {
+            var server = new RangeServer(new byte[0]);
+            for (int i = 0; i < 50; i++)
+                server.GetScript.Enqueue(HttpStatusCode.NotFound);
+            using (var folder = new TempFolder())
+            {
+                var download = server.Download(folder.Path);
+
+                Exception error = Capture(() => InvokeGetString(download, CancellationToken.None));
+
+                Assert.IsNotNull(error);
+                Assert.AreEqual(StillPublishing, error.Message);
+                Assert.AreEqual(404, error.Data["StatusCode"]);
+                Assert.AreEqual(5, server.GetCalls, "tries");
+                CollectionAssert.AreEqual(Seconds(2, 5, 10, 20), server.Waits, "waits between the tries");
+            }
+        }
+
+        [TestMethod]
+        public void TooManyRequests429IsTriedAgainLikeAServerError()
+        {
+            AssertTriedAgainAfter((HttpStatusCode) 429);
+        }
+
+        [TestMethod]
+        public void RequestTimeout408IsTriedAgainLikeAServerError()
+        {
+            AssertTriedAgainAfter(HttpStatusCode.RequestTimeout);
+        }
+
+        private static void AssertTriedAgainAfter(HttpStatusCode status)
+        {
+            var server = new RangeServer(Zip(Files(), true), status, status);
+            using (var folder = new TempFolder())
+            {
+                var download = server.Download(folder.Path);
+                ZipRunAndFile(server, out var run, out var wanted, out _);
+
+                Exception error = Capture(() => InvokeFetchRun(download, run, wanted, CancellationToken.None));
+
+                Assert.IsNull(error, (int) status + " that passes should not fail the run: " + error);
+                CollectionAssert.AreEqual(Seconds(2, 5), server.Waits, "waits between the tries");
+                Assert.AreEqual(3, server.Calls.Count, "tries");
+            }
+        }
+
+        [TestMethod]
+        public void AFileThatCantBeWrittenFailsAtOnceWithoutWaiting()
+        {
+            var server = new RangeServer(Zip(Files(), true));
+            using (var folder = new TempFolder())
+            {
+                var download = server.Download(folder.Path);
+                ZipRunAndFile(server, out var run, out var wanted, out _);
+                // a folder where the file goes
+                Directory.CreateDirectory(Path.Combine(folder.Path, "version.txt.new"));
+
+                Exception error = Capture(() => InvokeFetchRun(download, run, wanted, CancellationToken.None));
+
+                Assert.IsInstanceOfType(error, typeof(UnauthorizedAccessException));
+                Assert.AreEqual(0, server.Waits.Count, "waits");
+                Assert.AreEqual(1, server.Calls.Count, "tries");
+            }
+        }
+
+        [TestMethod]
+        public void AFileHeldOpenByAnotherFailsAtOnceWithoutWaiting()
+        {
+            var server = new RangeServer(Zip(Files(), true));
+            using (var folder = new TempFolder())
+            {
+                var download = server.Download(folder.Path);
+                ZipRunAndFile(server, out var run, out var wanted, out _);
+                var target = Path.Combine(folder.Path, "version.txt.new");
+
+                Exception error;
+                using (new FileStream(target, FileMode.Create, FileAccess.Write, FileShare.None))
+                    error = Capture(() => InvokeFetchRun(download, run, wanted, CancellationToken.None));
+
+                Assert.IsInstanceOfType(error, typeof(IOException));
+                Assert.AreEqual(0, server.Waits.Count, "waits");
+                Assert.AreEqual(1, server.Calls.Count, "tries");
+            }
+        }
+
+        [TestMethod]
+        public void TheStatusSaysWhatItWaitsForAndGoesWhenItGoesOn()
+        {
+            var server = new RangeServer(Zip(Files(), true), HttpStatusCode.NotFound, HttpStatusCode.NotFound);
+            var shown = new List<string>();
+            using (var folder = new TempFolder())
+            {
+                var download = server.Download(folder.Path);
+                server.OnWait = () => shown.Add(download.Status);
+                ZipRunAndFile(server, out var run, out var wanted, out _);
+
+                Exception error = Capture(() => InvokeFetchRun(download, run, wanted, CancellationToken.None));
+
+                Assert.IsNull(error, error?.ToString());
+                Assert.AreEqual(2, shown.Count, "waits");
+                StringAssert.Contains(shown[0], "Waiting");
+                StringAssert.Contains(shown[0], "2 s");
+                StringAssert.Contains(shown[1], "Waiting");
+                StringAssert.Contains(shown[1], "5 s");
+                Assert.IsNull(download.Status, "after it went on");
+            }
+        }
+
+        [TestMethod]
+        public void AForbiddenAnswerFailsAtOnceWithoutWaiting()
+        {
+            var server = new RangeServer(Zip(Files(), true), HttpStatusCode.Forbidden);
+            using (var folder = new TempFolder())
+            {
+                var download = server.Download(folder.Path);
+                ZipRunAndFile(server, out var run, out var wanted, out _);
+
+                Exception error = Capture(() => InvokeFetchRun(download, run, wanted, CancellationToken.None));
+
+                Assert.IsNotNull(error);
+                Assert.AreEqual(403, error.Data["StatusCode"]);
+                Assert.AreEqual(1, server.Calls.Count, "tries");
+                Assert.AreEqual(0, server.Waits.Count, "waits");
+            }
+        }
+
+        [TestMethod]
+        public void ARunTriedAgainAfterAShortAnswerIsCountedOnce()
+        {
+            var server = new RangeServer(Zip(Files(), true));
+            server.ShortenFirst = true;
+            using (var folder = new TempFolder())
+            {
+                var download = server.Download(folder.Path);
+                var entry = ReadDirectory(server.Zip).Single(a => a.Name == "plugins/a.dll");
+                var bytes = Files()["plugins/a.dll"];
+                string hash;
+                using (var md5 = System.Security.Cryptography.MD5.Create())
+                    hash = BitConverter.ToString(md5.ComputeHash(bytes)).Replace("-", "").ToLower();
+                var run = UpdateDownload.PlanRuns(new[] {entry}, 0, UpdateDownload.MaxRun).Single();
+                var wanted = new Dictionary<UpdateDownload.ZipEntryInfo, UpdateDownload.ListedFile>
+                {
+                    {entry, new UpdateDownload.ListedFile {File = "plugins/a.dll", Hash = hash}}
+                };
+
+                Exception error = Capture(() => InvokeFetchRun(download, run, wanted, CancellationToken.None));
+
+                Assert.IsNull(error, error?.ToString());
+                Assert.AreEqual(2, server.Calls.Count, "tries");
+                Assert.AreEqual(run.Length, download.Done, "bytes counted");
+                Assert.AreEqual(1, download.FilesDone, "files counted");
+            }
+        }
+
+        private static string InvokeGetString(UpdateDownload download, CancellationToken cancel)
+        {
+            return (string) typeof(UpdateDownload)
+                .GetMethod("GetString", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(download, new object[] {"http://test.invalid/checksums.txt", cancel});
+        }
+
         private static void ZipRunAndFile(RangeServer server, out UpdateDownload.ZipRun run,
             out Dictionary<UpdateDownload.ZipEntryInfo, UpdateDownload.ListedFile> wanted, out byte[] bytes)
         {
@@ -348,6 +532,7 @@ namespace MissionPlanner.Utilities.Tests
                     folder)
                 {
                     SendRange = Send,
+                    SendGet = SendText,
                     Wait = (time, token) =>
                     {
                         Waits.Add(time);
@@ -355,6 +540,20 @@ namespace MissionPlanner.Utilities.Tests
                         return WaitResult();
                     }
                 };
+            }
+
+            public readonly Queue<HttpStatusCode> GetScript = new Queue<HttpStatusCode>();
+            public int GetCalls;
+
+            /// <summary>The first answer with a status 206 has only half its bytes.</summary>
+            public bool ShortenFirst;
+
+            private HttpResponseMessage SendText(string url, CancellationToken cancel)
+            {
+                GetCalls++;
+                if (GetScript.Count > 0)
+                    return new HttpResponseMessage(GetScript.Dequeue());
+                return new HttpResponseMessage(HttpStatusCode.OK) {Content = new StringContent("0123abcd  net461/a.dll")};
             }
 
             private HttpResponseMessage Send(long from, long to, CancellationToken cancel)
@@ -365,6 +564,8 @@ namespace MissionPlanner.Utilities.Tests
 
                 to = Math.Min(to, Zip.Length - 1);
                 var part = new byte[to - from + 1];
+                if (ShortenFirst && Calls.Count == 1)
+                    part = new byte[part.Length / 2];
                 Array.Copy(Zip, from, part, 0, part.Length);
                 var response = new HttpResponseMessage(HttpStatusCode.PartialContent)
                 {

@@ -89,7 +89,7 @@ namespace MissionPlanner.Utilities
 
         private volatile FileSetDownload.Stage _state = FileSetDownload.Stage.Checking;
         private volatile string _checkingLine = "Getting the list of files";
-        private volatile string _current, _error;
+        private volatile string _current, _error, _status;
         private long _done, _total, _currentDone, _currentSize;
         private int _filesDone, _filesToGet;
 
@@ -106,6 +106,9 @@ namespace MissionPlanner.Utilities
 
         public FileSetDownload.Stage State => _state;
         public string CheckingLine => _checkingLine;
+
+        /// <summary>What the download is waiting for (between tries), or null; for the window to show over its line.</summary>
+        public string Status => _status;
         public string Current => _current;
         public long CurrentDone => Interlocked.Read(ref _currentDone);
         public long CurrentSize => Interlocked.Read(ref _currentSize);
@@ -215,7 +218,8 @@ namespace MissionPlanner.Utilities
                 {
                     return attempt();
                 }
-                catch (Exception ex) when (!cancel.IsCancellationRequested && MayPass(StatusOf(ex)))
+                catch (Exception ex) when (!cancel.IsCancellationRequested && !ex.Data.Contains(LocalKey) &&
+                                           MayPass(StatusOf(ex)))
                 {
                     if (tries >= Attempts)
                     {
@@ -230,20 +234,32 @@ namespace MissionPlanner.Utilities
 
                     var delay = TimeSpan.FromSeconds(Delays[tries - 1]);
                     log.Warn("Update: " + what + " failed, trying again in " + delay.TotalSeconds + " s", ex);
-                    Wait(delay, cancel).GetAwaiter().GetResult();
+                    _status = "Waiting " + delay.TotalSeconds + " s to try again (" +
+                              (StatusOf(ex)?.ToString() ?? "no answer") + ")...";
+                    try
+                    {
+                        Wait(delay, cancel).GetAwaiter().GetResult();
+                    }
+                    finally
+                    {
+                        _status = null;
+                    }
                 }
             }
         }
+
+        // marks an exception from the local disk, which asking the server again can't mend
+        private const string LocalKey = "Local";
 
         private static int? StatusOf(Exception ex)
         {
             return ex.Data["StatusCode"] as int?;
         }
 
-        /// <summary>No status (the network, a stall, a short answer), a 404, or a server error.</summary>
+        /// <summary>No status (the network, a stall, a short answer), a 404, a timeout, too many requests, or a server error.</summary>
         private static bool MayPass(int? status)
         {
-            return status == null || status == 404 || status >= 500;
+            return status == null || status == 404 || status == 408 || status == 429 || status >= 500;
         }
 
         private void FetchRunOnce(ZipRun run, Dictionary<ZipEntryInfo, ListedFile> wanted, CancellationToken cancel)
@@ -268,10 +284,19 @@ namespace MissionPlanner.Utilities
                             entry =>
                             {
                                 var path = PathOf(wanted[entry].File) + ".new";
-                                Directory.CreateDirectory(Path.GetDirectoryName(path));
-                                if (File.Exists(path))
-                                    File.SetAttributes(path, FileAttributes.Normal);
-                                return new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 81920);
+                                try
+                                {
+                                    Directory.CreateDirectory(Path.GetDirectoryName(path));
+                                    if (File.Exists(path))
+                                        File.SetAttributes(path, FileAttributes.Normal);
+                                    return new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None,
+                                        81920);
+                                }
+                                catch (Exception ex)
+                                {
+                                    ex.Data[LocalKey] = true;
+                                    throw;
+                                }
                             },
                             entry =>
                             {
@@ -638,17 +663,35 @@ namespace MissionPlanner.Utilities
             return bytes;
         }
 
-        private static string GetString(string url, CancellationToken cancel)
+        /// <summary>
+        /// Sends the request for a URL's text (url, cancel) and gives the response; the real one uses the HttpClient.
+        /// Replaceable so a test can answer with any status.
+        /// </summary>
+        public Func<string, CancellationToken, HttpResponseMessage> SendGet { get; set; }
+
+        private string GetString(string url, CancellationToken cancel)
+        {
+            return WithTries(url, cancel, () => GetStringOnce(url, cancel));
+        }
+
+        private string GetStringOnce(string url, CancellationToken cancel)
         {
             using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel))
             {
                 timeout.CancelAfter(TimeSpan.FromSeconds(StallSeconds));
                 try
                 {
-                    using (var response = client.GetAsync(url, timeout.Token).GetAwaiter().GetResult())
+                    using (var response = SendGet != null
+                               ? SendGet(url, timeout.Token)
+                               : client.GetAsync(url, timeout.Token).GetAwaiter().GetResult())
                     {
                         if (!response.IsSuccessStatusCode)
-                            throw new HttpRequestException((int) response.StatusCode + " " + response.ReasonPhrase);
+                        {
+                            var ex = new HttpRequestException((int) response.StatusCode + " " + response.ReasonPhrase);
+                            ex.Data["StatusCode"] = (int) response.StatusCode;
+                            throw ex;
+                        }
+
                         return response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
                     }
                 }

@@ -269,8 +269,9 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
   differing ones out of `DHHPlanner.zip` with `Utilities/UpdateDownload`: it reads the zip's central directory by
   HTTP range, then each changed file's bytes (files near each other in one request) into a `.new` for `Updater.exe`,
   counting every byte for `Controls/DownloadDialog` (the SITL download's window; both are `IDownloadProgress`). The
-  zip reading and request planning are pure. A range that answers 404 (a release just published), a 5xx or a network
-  error is tried up to 5 times, waiting 2, 5, 10 and 20 s between; a last 404 reads "The update is still being
-  published", and other 4xx fail at once. Tested in `MissionPlannerTests/Utilities/UpdateDownloadTests.cs`.
+  zip reading and request planning are pure. A request (checksums.txt or a range) that answers 404 (a release just
+  published), 408, 429, a 5xx or a network error is tried up to 5 times, waiting 2, 5, 10 and 20 s between (the window
+  shows `UpdateDownload.Status` meanwhile); a last 404 reads "The update is still being published", other 4xx and
+  errors writing a `.new` fail at once. Tested in `MissionPlannerTests/Utilities/UpdateDownloadTests.cs`.
   Upstream's `CheckMD5` path (`DownloadStream`, a `ProgressReporterDialogue`) is left for update locations that aren't a zip.
 - **Commits.** Messages carry no AI attribution trailers. Do not commit or push unless asked.

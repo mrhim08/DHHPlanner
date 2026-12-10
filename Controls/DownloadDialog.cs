@@ -225,7 +225,11 @@ namespace MissionPlanner.Controls
                        (_download.CurrentSize > 0 ? " of " + FileSetDownload.FormatSize(_download.CurrentSize) : "");
             else
                 line = "";
-            Draw(g, line, _bodyFont, failed ? Bad : Dim, new Rectangle(Pad, 42, width, 18));
+            // waiting to try again, over the line it waits in
+            var waiting = (_download as UpdateDownload)?.Status;
+            if (waiting != null && !failed && !canceling)
+                line = waiting;
+            Draw(g, line,_bodyFont, failed ? Bad : Dim, new Rectangle(Pad, 42, width, 18));
 
             Bar(g, new Rectangle(Pad, 68, width, 6), state == FileSetDownload.Stage.Checking ? -1 : percent,
                 failed ? Bad : Accent);
