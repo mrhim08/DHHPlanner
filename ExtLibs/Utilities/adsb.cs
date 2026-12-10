@@ -108,7 +108,7 @@ namespace MissionPlanner.Utilities
         /// <summary>
         /// adsb.lol asks API clients to put contact info in their User-Agent and rejects generic ones.
         /// </summary>
-        private const string API_CONTACT = "dhhplanner@users.noreply.github.com";
+        private const string API_CONTACT = "dhhobbiesvietnam@gmail.com";
 
         public adsb()
         {

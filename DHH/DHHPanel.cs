@@ -1347,19 +1347,39 @@ namespace DHH.Planner
             {
                 try
                 {
+                    // the value the vehicle holds now, null when it has no such parameter
+                    Func<string, double?> held = name =>
+                    {
+                        // MAVLinkParamList has ContainsKey and an indexer but no TryGetValue
+                        var list = MainV2.comPort.MAVlist[sys, comp].param;
+                        return list.ContainsKey(name) ? (double?)list[name].Value : null;
+                    };
                     var res = PresetApply.Execute(plan,
                         () => MainV2.comPort.MAV.cs.armed,
-                        // setParam refuses names not in the vehicle list: those go by PARAM_SET by name (ParamWriteByName)
-                        PresetApply.RouteSetter(
-                            name => MainV2.comPort.MAVlist[sys, comp].param.ContainsKey(name),
-                            (name, value) => MainV2.comPort.setParam(sys, comp, name, value, false),
-                            (name, value) => ParamWriteByName.Run(new Dictionary<string, double> { { name, value } },
-                                (batch, pass) => ParamWriteByName.WriteBatch(MainV2.comPort, sys, comp, batch, pass, () => false)).Written),
+                        (name, value) => MainV2.comPort.setParam(sys, comp, name, value, false) ? held(name) : null,
+                        // setParam refuses names not in the vehicle list: those go by PARAM_SET by name (ParamWriteByName), in one batch
+                        batch =>
+                        {
+                            var o = ParamWriteByName.Run(batch.ToDictionary(k => k.Key, k => k.Value),
+                                (b, passNo) => ParamWriteByName.WriteBatch(MainV2.comPort, sys, comp, b, passNo, () => false));
+                            var answer = new PresetApply.ByNameResult { Denied = o.Denied, NotAccepted = o.Missing };
+                            foreach (var name in o.Written)
+                            {
+                                var v = held(name);
+                                if (v.HasValue) answer.Written[name] = v.Value;   // no value on the list: not confirmed
+                            }
+                            return answer;
+                        },
                         (name, ex) => Log("setParam " + name, ex));
                     int okc = res.Ok, fail = res.Fail, reboot = res.NeedsReboot.Count;
+                    Func<string, List<string>, string> grp = (text, l) => l.Count > 0 ? " " + l.Count + " " + text + ": " + string.Join(", ", l) + "." : "";
                     SetMsg("Áp preset xong: " + okc + " thành công, " + fail + " thất bại."
-                           + (reboot > 0 ? " " + reboot + " tham số cần reboot máy bay để có hiệu lực: " + string.Join(", ", res.NeedsReboot) + "." : "")
-                           + (reqOnly && fail == 0 ? " Hãy REBOOT máy bay rồi áp preset lần nữa." : ""), fail > 0 || reboot > 0);
+                           + grp("tham số máy bay từ chối (chỉ đọc)", res.Denied)
+                           + grp("tham số máy bay không nhận (có thể firmware này không có, hoặc cần bật tính năng/reboot rồi áp lại)", res.NotAccepted)
+                           + grp("tham số máy bay giữ giá trị khác", res.Mismatch)
+                           + grp("tham số cần reboot máy bay để có hiệu lực", res.NeedsReboot)
+                           + (reqOnly && fail == 0 ? " Hãy REBOOT máy bay rồi áp preset lần nữa." : ""),
+                           fail > 0 || reboot > 0 || res.Denied.Count > 0 || res.NotAccepted.Count > 0 || res.Mismatch.Count > 0);
                 }
                 finally
                 {

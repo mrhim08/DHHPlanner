@@ -63,6 +63,8 @@
             // dhhLogo
             // 
             this.dhhLogo.BackColor = System.Drawing.Color.Transparent;
+            this.dhhLogo.Controls.Add(this.TXT_version);
+            this.dhhLogo.Controls.Add(this.label1);
             this.dhhLogo.Dock = System.Windows.Forms.DockStyle.Fill;
             this.dhhLogo.Image = ((System.Drawing.Image)(resources.GetObject("dhhLogo.Image")));
             this.dhhLogo.Location = new System.Drawing.Point(0, 0);
@@ -78,8 +80,6 @@
             this.BackgroundImageLayout = System.Windows.Forms.ImageLayout.Stretch;
             this.ClientSize = new System.Drawing.Size(640, 400);
             this.ControlBox = false;
-            this.Controls.Add(this.TXT_version);
-            this.Controls.Add(this.label1);
             this.Controls.Add(this.dhhLogo);
             this.FormBorderStyle = System.Windows.Forms.FormBorderStyle.None;
             this.Icon = ((System.Drawing.Icon)(resources.GetObject("$this.Icon")));
