@@ -3,7 +3,13 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Reflection;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace MissionPlanner.Utilities.Tests
@@ -131,6 +137,244 @@ namespace MissionPlanner.Utilities.Tests
             Assert.AreEqual(1234, size);
         }
 
+        // ---- waiting between tries (a release just published has no blob for a minute or two) ----
+
+        private const string StillPublishing = "The update is still being published. Try again in a minute or two.";
+
+        private static TimeSpan[] Seconds(params int[] s) => s.Select(a => TimeSpan.FromSeconds(a)).ToArray();
+
+        [TestMethod]
+        public void AFileRunThatAnswers404ThenSucceedsWaitsTwoThenFiveSeconds()
+        {
+            var server = new RangeServer(Zip(Files(), true), HttpStatusCode.NotFound, HttpStatusCode.NotFound);
+            using (var folder = new TempFolder())
+            {
+                var download = server.Download(folder.Path);
+                ZipRunAndFile(server, out var run, out var wanted, out var bytes);
+
+                Exception error = Capture(() => InvokeFetchRun(download, run, wanted, CancellationToken.None));
+
+                Assert.IsNull(error, "a 404 that passes should not fail the run: " + error);
+                CollectionAssert.AreEqual(Seconds(2, 5), server.Waits, "waits between the tries");
+                Assert.AreEqual(3, server.Calls.Count, "tries");
+                CollectionAssert.AreEqual(bytes, File.ReadAllBytes(Path.Combine(folder.Path, "version.txt.new")));
+            }
+        }
+
+        [TestMethod]
+        public void TheDirectoryReadTriesAgainAfterA404()
+        {
+            var server = new RangeServer(Zip(Files(), true), HttpStatusCode.NotFound);
+            using (var folder = new TempFolder())
+            {
+                var download = server.Download(folder.Path);
+                List<UpdateDownload.ZipEntryInfo> entries = null;
+
+                Exception error = Capture(() => entries = InvokeReadDirectory(download, CancellationToken.None));
+
+                Assert.IsNull(error, "a 404 that passes should not fail the directory read: " + error);
+                CollectionAssert.AreEqual(Seconds(2), server.Waits, "waits between the tries");
+                Assert.AreEqual(5, entries.Count);
+            }
+        }
+
+        [TestMethod]
+        public void AFileRunThatAlways404sGivesUpAfterFiveTriesWithTheStillPublishingMessage()
+        {
+            var server = new RangeServer(Zip(Files(), true), Enumerable.Repeat(HttpStatusCode.NotFound, 50).ToArray());
+            using (var folder = new TempFolder())
+            {
+                var download = server.Download(folder.Path);
+                ZipRunAndFile(server, out var run, out var wanted, out _);
+
+                Exception error = Capture(() => InvokeFetchRun(download, run, wanted, CancellationToken.None));
+
+                Assert.IsNotNull(error);
+                Assert.AreEqual(StillPublishing, error.Message);
+                Assert.AreEqual(404, error.Data["StatusCode"]);
+                Assert.AreEqual(5, server.Calls.Count, "tries for the one range");
+                CollectionAssert.AreEqual(Seconds(2, 5, 10, 20), server.Waits, "waits between the tries");
+            }
+        }
+
+        [TestMethod]
+        public void TheDirectoryReadThatAlways404sGivesUpAfterFiveTriesWithTheStillPublishingMessage()
+        {
+            var server = new RangeServer(Zip(Files(), true), Enumerable.Repeat(HttpStatusCode.NotFound, 50).ToArray());
+            using (var folder = new TempFolder())
+            {
+                var download = server.Download(folder.Path);
+
+                Exception error = Capture(() => InvokeReadDirectory(download, CancellationToken.None));
+
+                Assert.IsNotNull(error);
+                Assert.AreEqual(StillPublishing, error.Message);
+                Assert.AreEqual(404, error.Data["StatusCode"]);
+                Assert.AreEqual(5, server.Calls.Count, "tries for the one range");
+                CollectionAssert.AreEqual(Seconds(2, 5, 10, 20), server.Waits, "waits between the tries");
+            }
+        }
+
+        [TestMethod]
+        public void AServerErrorIsTriedAgainAndKeepsItsOwnMessageWhenItNeverEnds()
+        {
+            var server = new RangeServer(Zip(Files(), true),
+                Enumerable.Repeat(HttpStatusCode.InternalServerError, 50).ToArray());
+            using (var folder = new TempFolder())
+            {
+                var download = server.Download(folder.Path);
+                ZipRunAndFile(server, out var run, out var wanted, out _);
+
+                Exception error = Capture(() => InvokeFetchRun(download, run, wanted, CancellationToken.None));
+
+                Assert.IsNotNull(error);
+                Assert.AreEqual("500 Internal Server Error", error.Message);
+                Assert.AreEqual(5, server.Calls.Count, "tries for the one range");
+                CollectionAssert.AreEqual(Seconds(2, 5, 10, 20), server.Waits, "waits between the tries");
+            }
+        }
+
+        [TestMethod]
+        public void ACancelWhileWaitingStopsAtOnce()
+        {
+            var cancel = new CancellationTokenSource();
+            var server = new RangeServer(Zip(Files(), true), Enumerable.Repeat(HttpStatusCode.NotFound, 50).ToArray());
+            // the wait is what the cancel arrives in, and a wait that is cancelled ends canceled
+            server.OnWait = () => cancel.Cancel();
+            server.WaitResult = () => Task.FromCanceled(cancel.Token);
+            using (var folder = new TempFolder())
+            {
+                var download = server.Download(folder.Path);
+                ZipRunAndFile(server, out var run, out var wanted, out _);
+
+                Exception error = Capture(() => InvokeFetchRun(download, run, wanted, cancel.Token));
+
+                CollectionAssert.AreEqual(Seconds(2), server.Waits, "waited once, then stopped");
+                Assert.AreEqual(1, server.Calls.Count, "no try after the cancel");
+                Assert.IsInstanceOfType(error, typeof(OperationCanceledException));
+            }
+        }
+
+        private static void ZipRunAndFile(RangeServer server, out UpdateDownload.ZipRun run,
+            out Dictionary<UpdateDownload.ZipEntryInfo, UpdateDownload.ListedFile> wanted, out byte[] bytes)
+        {
+            var entry = ReadDirectory(server.Zip).Single(a => a.Name == "version.txt");
+            bytes = Files()["version.txt"];
+            string hash;
+            using (var md5 = System.Security.Cryptography.MD5.Create())
+                hash = BitConverter.ToString(md5.ComputeHash(bytes)).Replace("-", "").ToLower();
+            run = UpdateDownload.PlanRuns(new[] {entry}, 0, UpdateDownload.MaxRun).Single();
+            wanted = new Dictionary<UpdateDownload.ZipEntryInfo, UpdateDownload.ListedFile>
+            {
+                {entry, new UpdateDownload.ListedFile {File = "version.txt", Hash = hash}}
+            };
+        }
+
+        private static Exception Capture(Action action)
+        {
+            try
+            {
+                action();
+                return null;
+            }
+            catch (TargetInvocationException ex)
+            {
+                return ex.InnerException;
+            }
+            catch (Exception ex)
+            {
+                return ex;
+            }
+        }
+
+        // the two private steps, reached by name: the seam (SendRange, Wait) is all the test replaces
+        private static void InvokeFetchRun(UpdateDownload download, UpdateDownload.ZipRun run,
+            Dictionary<UpdateDownload.ZipEntryInfo, UpdateDownload.ListedFile> wanted, CancellationToken cancel)
+        {
+            typeof(UpdateDownload).GetMethod("FetchRun", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(download, new object[] {run, wanted, cancel});
+        }
+
+        private static List<UpdateDownload.ZipEntryInfo> InvokeReadDirectory(UpdateDownload download,
+            CancellationToken cancel)
+        {
+            return (List<UpdateDownload.ZipEntryInfo>) typeof(UpdateDownload)
+                .GetMethod("ReadDirectory", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(download, new object[] {cancel});
+        }
+
+        private class TempFolder : IDisposable
+        {
+            public readonly string Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(),
+                "UpdateDownloadTests-" + Guid.NewGuid().ToString("N"));
+
+            public TempFolder()
+            {
+                Directory.CreateDirectory(Path);
+            }
+
+            public void Dispose()
+            {
+                try
+                {
+                    Directory.Delete(Path, true);
+                }
+                catch (IOException)
+                {
+                }
+            }
+        }
+
+        /// <summary>Answers range requests from a zip in memory, the first few with the statuses it is given.</summary>
+        private class RangeServer
+        {
+            private readonly Queue<HttpStatusCode> _script;
+
+            public readonly byte[] Zip;
+            public readonly List<KeyValuePair<long, long>> Calls = new List<KeyValuePair<long, long>>();
+            public readonly List<TimeSpan> Waits = new List<TimeSpan>();
+            public Action OnWait = () => { };
+            public Func<Task> WaitResult = () => Task.CompletedTask;
+
+            public RangeServer(byte[] zip, params HttpStatusCode[] script)
+            {
+                Zip = zip;
+                _script = new Queue<HttpStatusCode>(script);
+            }
+
+            public UpdateDownload Download(string folder)
+            {
+                return new UpdateDownload("http://test.invalid/checksums.txt", "http://test.invalid/DHHPlanner.zip",
+                    folder)
+                {
+                    SendRange = Send,
+                    Wait = (time, token) =>
+                    {
+                        Waits.Add(time);
+                        OnWait();
+                        return WaitResult();
+                    }
+                };
+            }
+
+            private HttpResponseMessage Send(long from, long to, CancellationToken cancel)
+            {
+                Calls.Add(new KeyValuePair<long, long>(from, to));
+                if (_script.Count > 0)
+                    return new HttpResponseMessage(_script.Dequeue());
+
+                to = Math.Min(to, Zip.Length - 1);
+                var part = new byte[to - from + 1];
+                Array.Copy(Zip, from, part, 0, part.Length);
+                var response = new HttpResponseMessage(HttpStatusCode.PartialContent)
+                {
+                    Content = new ByteArrayContent(part)
+                };
+                response.Content.Headers.ContentRange = new ContentRangeHeaderValue(from, to, Zip.Length);
+                return response;
+            }
+        }
+
         // files as a build has them: some that pack well, some that don't, an empty one, some in folders
         private static Dictionary<string, byte[]> Files()
         {
@@ -193,9 +437,12 @@ namespace MissionPlanner.Utilities.Tests
                 _inner = inner;
             }
 
+            private long _written;
+
             public override void Write(byte[] buffer, int offset, int count)
             {
                 _inner.Write(buffer, offset, count);
+                _written += count;
             }
 
             public override void Flush()
@@ -208,9 +455,10 @@ namespace MissionPlanner.Utilities.Tests
             public override bool CanWrite => true;
             public override long Length => throw new NotSupportedException();
 
+            // ZipArchive reads how far a non-seekable stream has come, to write the sizes it can't seek back to
             public override long Position
             {
-                get => throw new NotSupportedException();
+                get => _written;
                 set => throw new NotSupportedException();
             }
 

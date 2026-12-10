@@ -33,7 +33,9 @@ namespace MissionPlanner.Utilities
         public const long MergeGap = 512 * 1024;
         // nor is a request made longer than this (unless one file is), so a retry doesn't fetch much again
         public const long MaxRun = 32L * 1024 * 1024;
-        private const int Attempts = 3;
+        private const int Attempts = 5;
+        // the seconds waited after each failed try
+        private static readonly int[] Delays = {2, 5, 10, 20};
         // the end of central directory record, its longest comment, and a zip64 locator before it
         private const int TailBytes = 22 + 65535 + 20;
 
@@ -190,21 +192,58 @@ namespace MissionPlanner.Utilities
         {
             var done = Done;
             var files = FilesDone;
-            for (int attempt = 1;; attempt++)
+            WithTries("bytes " + run.Start + " to " + run.End, cancel, () =>
+            {
+                // counted again as they come again
+                Interlocked.Exchange(ref _done, done);
+                Volatile.Write(ref _filesDone, files);
+                FetchRunOnce(run, wanted, cancel);
+                return 0;
+            });
+        }
+
+        /// <summary>
+        /// Tries a request up to <see cref="Attempts"/> times, waiting (<see cref="Wait"/>) longer between each: a release
+        /// just published may have no zip for a minute or two (404), and a server or the network may fail for a moment.
+        /// Other 4xx answers (forbidden, a bad range) won't change by asking again, so they end it at once.
+        /// </summary>
+        private T WithTries<T>(string what, CancellationToken cancel, Func<T> attempt)
+        {
+            for (int tries = 1;; tries++)
             {
                 try
                 {
-                    FetchRunOnce(run, wanted, cancel);
-                    return;
+                    return attempt();
                 }
-                catch (Exception ex) when (!cancel.IsCancellationRequested && attempt < Attempts)
+                catch (Exception ex) when (!cancel.IsCancellationRequested && MayPass(StatusOf(ex)))
                 {
-                    log.Warn("Update: bytes " + run.Start + " to " + run.End + " failed, trying again", ex);
-                    // counted again as they come again
-                    Interlocked.Exchange(ref _done, done);
-                    Volatile.Write(ref _filesDone, files);
+                    if (tries >= Attempts)
+                    {
+                        if (StatusOf(ex) != 404)
+                            throw;
+                        // no inner exception: Reason would show that one's message instead
+                        var still = new HttpRequestException(
+                            "The update is still being published. Try again in a minute or two.");
+                        still.Data["StatusCode"] = 404;
+                        throw still;
+                    }
+
+                    var delay = TimeSpan.FromSeconds(Delays[tries - 1]);
+                    log.Warn("Update: " + what + " failed, trying again in " + delay.TotalSeconds + " s", ex);
+                    Wait(delay, cancel).GetAwaiter().GetResult();
                 }
             }
+        }
+
+        private static int? StatusOf(Exception ex)
+        {
+            return ex.Data["StatusCode"] as int?;
+        }
+
+        /// <summary>No status (the network, a stall, a short answer), a 404, or a server error.</summary>
+        private static bool MayPass(int? status)
+        {
+            return status == null || status == 404 || status >= 500;
         }
 
         private void FetchRunOnce(ZipRun run, Dictionary<ZipEntryInfo, ListedFile> wanted, CancellationToken cancel)
@@ -536,41 +575,67 @@ namespace MissionPlanner.Utilities
             return U32(b, p) | (ulong) U32(b, p + 4) << 32;
         }
 
-        private HttpResponseMessage GetRange(long from, long to, CancellationToken cancel)
+        /// <summary>
+        /// Sends the request for a range of the zip (from, to, cancel) and gives the response; the real one uses the
+        /// HttpClient. Replaceable so a test can answer with any status.
+        /// </summary>
+        public Func<long, long, CancellationToken, HttpResponseMessage> SendRange { get; set; }
+
+        /// <summary>
+        /// Waits between tries of a request. Replaceable so a test needn't wait.
+        /// </summary>
+        public Func<TimeSpan, CancellationToken, Task> Wait { get; set; } = Task.Delay;
+
+        private HttpResponseMessage SendRangeToServer(long from, long to, CancellationToken cancel)
         {
             var request = new HttpRequestMessage(HttpMethod.Get, _zipUrl);
             request.Headers.Range = new RangeHeaderValue(from, to);
-            var response = client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancel).GetAwaiter()
+            return client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancel).GetAwaiter()
                 .GetResult();
+        }
+
+        private HttpResponseMessage GetRange(long from, long to, CancellationToken cancel)
+        {
+            var response = (SendRange ?? SendRangeToServer)(from, to, cancel);
             if (response.StatusCode == HttpStatusCode.PartialContent)
                 return response;
 
             var reason = response.IsSuccessStatusCode
                 ? "the server sent the whole update, not the part asked for"
                 : (int) response.StatusCode + " " + response.ReasonPhrase;
+            var status = response.StatusCode;
             response.Dispose();
-            throw new HttpRequestException(reason);
+            // the status, for a caller that treats a 404 differently from other failures
+            var ex = new HttpRequestException(reason);
+            ex.Data["StatusCode"] = (int) status;
+            throw ex;
         }
 
         private byte[] GetBytes(long from, long to, CancellationToken cancel, out long length)
         {
-            using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel))
+            long found = -1;
+            var bytes = WithTries("bytes " + from + " to " + to, cancel, () =>
             {
-                timeout.CancelAfter(TimeSpan.FromSeconds(StallSeconds));
-                try
+                using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel))
                 {
-                    using (var response = GetRange(from, to, timeout.Token))
-                    using (timeout.Token.Register(response.Dispose))
+                    timeout.CancelAfter(TimeSpan.FromSeconds(StallSeconds));
+                    try
                     {
-                        length = response.Content.Headers.ContentRange?.Length ?? -1;
-                        return response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
+                        using (var response = GetRange(from, to, timeout.Token))
+                        using (timeout.Token.Register(response.Dispose))
+                        {
+                            found = response.Content.Headers.ContentRange?.Length ?? -1;
+                            return response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
+                        }
+                    }
+                    catch (Exception) when (timeout.IsCancellationRequested && !cancel.IsCancellationRequested)
+                    {
+                        throw new TimeoutException("no answer from the server for " + StallSeconds + " s");
                     }
                 }
-                catch (Exception) when (timeout.IsCancellationRequested && !cancel.IsCancellationRequested)
-                {
-                    throw new TimeoutException("no answer from the server for " + StallSeconds + " s");
-                }
-            }
+            });
+            length = found;
+            return bytes;
         }
 
         private static string GetString(string url, CancellationToken cancel)
