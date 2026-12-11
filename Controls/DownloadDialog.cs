@@ -250,6 +250,9 @@ namespace MissionPlanner.Controls
         /// <summary>Seconds as m:ss, or h:mm:ss past an hour.</summary>
         private static string Duration(double seconds)
         {
+            // a near-stalled download would be days away (or past what a TimeSpan holds): no estimate
+            if (double.IsNaN(seconds) || seconds > 99 * 3600)
+                return "—";
             var span = TimeSpan.FromSeconds(Math.Max(0, Math.Ceiling(seconds)));
             return span.TotalHours >= 1
                 ? string.Format("{0}:{1:00}:{2:00}", (int)span.TotalHours, span.Minutes, span.Seconds)
