@@ -272,6 +272,7 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
   zip reading and request planning are pure. A request (checksums.txt or a range) that answers 404 (a release just
   published), 408, 429, a 5xx or a network error is tried up to 5 times, waiting 2, 5, 10 and 20 s between (the window
   shows `UpdateDownload.Status` meanwhile); a last 404 reads "The update is still being published", other 4xx and
-  errors writing a `.new` fail at once. Tested in `MissionPlannerTests/Utilities/UpdateDownloadTests.cs`.
+  errors writing a `.new` fail at once. A range that stalls (nothing for 30 s) is asked for again in twice the
+  pieces, one request each, so the same ask isn't repeated. Tested in `MissionPlannerTests/Utilities/UpdateDownloadTests.cs`.
   Upstream's `CheckMD5` path (`DownloadStream`, a `ProgressReporterDialogue`) is left for update locations that aren't a zip.
 - **Commits.** Messages carry no AI attribution trailers. Do not commit or push unless asked.

@@ -26,8 +26,6 @@ namespace MissionPlanner.Utilities
     {
         private static readonly ILog log = LogManager.GetLogger(MethodBase.GetCurrentMethod().DeclaringType);
 
-        // a request that sends nothing for this long has stalled
-        private const int StallSeconds = 30;
         // files this close in the zip come in one request, the bytes between read and dropped: cheaper than another
         // request
         public const long MergeGap = 512 * 1024;
@@ -195,12 +193,23 @@ namespace MissionPlanner.Utilities
         {
             var done = Done;
             var files = FilesDone;
+            // a range that stalled is asked for again in twice the pieces: the same ask may stall the same way
+            int pieces = 1;
             WithTries("bytes " + run.Start + " to " + run.End, cancel, () =>
             {
                 // counted again as they come again
                 Interlocked.Exchange(ref _done, done);
                 Volatile.Write(ref _filesDone, files);
-                FetchRunOnce(run, wanted, cancel);
+                try
+                {
+                    FetchRunOnce(run, wanted, cancel, pieces);
+                }
+                catch (TimeoutException)
+                {
+                    pieces *= 2;
+                    throw;
+                }
+
                 return 0;
             });
         }
@@ -262,65 +271,48 @@ namespace MissionPlanner.Utilities
             return status == null || status == 404 || status == 408 || status == 429 || status >= 500;
         }
 
-        private void FetchRunOnce(ZipRun run, Dictionary<ZipEntryInfo, ListedFile> wanted, CancellationToken cancel)
+        private void FetchRunOnce(ZipRun run, Dictionary<ZipEntryInfo, ListedFile> wanted, CancellationToken cancel,
+            int pieces)
         {
-            using (var stall = CancellationTokenSource.CreateLinkedTokenSource(cancel))
+            using (var network = new PieceStream(this, run.Start, run.Length, pieces, cancel))
             {
-                stall.CancelAfter(TimeSpan.FromSeconds(StallSeconds));
-                try
-                {
-                    using (var response = GetRange(run.Start, run.End - 1, stall.Token))
-                    // a cancel or a stall ends a read that is waiting
-                    using (stall.Token.Register(response.Dispose))
-                    using (var network = response.Content.ReadAsStreamAsync().GetAwaiter().GetResult())
-                    {
-                        var counted = new BoundedStream(network, run.Length, read =>
-                        {
-                            stall.CancelAfter(TimeSpan.FromSeconds(StallSeconds));
-                            Interlocked.Add(ref _done, read);
-                        });
+                var counted = new BoundedStream(network, run.Length, read => Interlocked.Add(ref _done, read));
 
-                        ExtractRun(counted, run,
-                            entry =>
-                            {
-                                var path = PathOf(wanted[entry].File) + ".new";
-                                try
-                                {
-                                    if (OpenTarget != null)
-                                        return new LocalStream(OpenTarget(path));
-                                    Directory.CreateDirectory(Path.GetDirectoryName(path));
-                                    if (File.Exists(path))
-                                        File.SetAttributes(path, FileAttributes.Normal);
-                                    return new LocalStream(new FileStream(path, FileMode.Create, FileAccess.Write,
-                                        FileShare.None, 81920));
-                                }
-                                catch (Exception ex)
-                                {
-                                    ex.Data[LocalKey] = true;
-                                    throw;
-                                }
-                            },
-                            entry =>
-                            {
-                                _current = Path.GetFileName(NameKey(entry.Name));
-                                Interlocked.Exchange(ref _currentDone, 0);
-                                Interlocked.Exchange(ref _currentSize, entry.CompressedSize);
-                            },
-                            read => Interlocked.Add(ref _currentDone, read),
-                            entry =>
-                            {
-                                var item = wanted[entry];
-                                if (!Update.MD5File(PathOf(item.File) + ".new", item.Hash))
-                                    throw new InvalidDataException(item.File + " doesn't match the update's checksum");
-                                log.Info("Update: got " + item.File);
-                                Interlocked.Increment(ref _filesDone);
-                            });
-                    }
-                }
-                catch (Exception) when (stall.IsCancellationRequested && !cancel.IsCancellationRequested)
-                {
-                    throw new TimeoutException("nothing arrived for " + StallSeconds + " s");
-                }
+                ExtractRun(counted, run,
+                    entry =>
+                    {
+                        var path = PathOf(wanted[entry].File) + ".new";
+                        try
+                        {
+                            if (OpenTarget != null)
+                                return new LocalStream(OpenTarget(path));
+                            Directory.CreateDirectory(Path.GetDirectoryName(path));
+                            if (File.Exists(path))
+                                File.SetAttributes(path, FileAttributes.Normal);
+                            return new LocalStream(new FileStream(path, FileMode.Create, FileAccess.Write,
+                                FileShare.None, 81920));
+                        }
+                        catch (Exception ex)
+                        {
+                            ex.Data[LocalKey] = true;
+                            throw;
+                        }
+                    },
+                    entry =>
+                    {
+                        _current = Path.GetFileName(NameKey(entry.Name));
+                        Interlocked.Exchange(ref _currentDone, 0);
+                        Interlocked.Exchange(ref _currentSize, entry.CompressedSize);
+                    },
+                    read => Interlocked.Add(ref _currentDone, read),
+                    entry =>
+                    {
+                        var item = wanted[entry];
+                        if (!Update.MD5File(PathOf(item.File) + ".new", item.Hash))
+                            throw new InvalidDataException(item.File + " doesn't match the update's checksum");
+                        log.Info("Update: got " + item.File);
+                        Interlocked.Increment(ref _filesDone);
+                    });
             }
         }
 
@@ -613,6 +605,9 @@ namespace MissionPlanner.Utilities
         /// </summary>
         public Func<TimeSpan, CancellationToken, Task> Wait { get; set; } = Task.Delay;
 
+        /// <summary>A request that sends nothing for this long has stalled.</summary>
+        public TimeSpan Stall { get; set; } = TimeSpan.FromSeconds(30);
+
         /// <summary>
         /// Opens the file a changed file is written to (its .new path) for writing; null opens it as a file on disk.
         /// Replaceable so a test can make a write fail.
@@ -651,7 +646,7 @@ namespace MissionPlanner.Utilities
             {
                 using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel))
                 {
-                    timeout.CancelAfter(TimeSpan.FromSeconds(StallSeconds));
+                    timeout.CancelAfter(Stall);
                     try
                     {
                         using (var response = GetRange(from, to, timeout.Token))
@@ -663,7 +658,7 @@ namespace MissionPlanner.Utilities
                     }
                     catch (Exception) when (timeout.IsCancellationRequested && !cancel.IsCancellationRequested)
                     {
-                        throw new TimeoutException("no answer from the server for " + StallSeconds + " s");
+                        throw new TimeoutException("no answer from the server for " + (int) Stall.TotalSeconds + " s");
                     }
                 }
             });
@@ -686,7 +681,7 @@ namespace MissionPlanner.Utilities
         {
             using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel))
             {
-                timeout.CancelAfter(TimeSpan.FromSeconds(StallSeconds));
+                timeout.CancelAfter(Stall);
                 try
                 {
                     using (var response = SendGet != null
@@ -705,7 +700,7 @@ namespace MissionPlanner.Utilities
                 }
                 catch (Exception) when (timeout.IsCancellationRequested && !cancel.IsCancellationRequested)
                 {
-                    throw new TimeoutException("no answer from the server for " + StallSeconds + " s");
+                    throw new TimeoutException("no answer from the server for " + (int) Stall.TotalSeconds + " s");
                 }
             }
         }
@@ -731,6 +726,127 @@ namespace MissionPlanner.Utilities
             }
 
             return http;
+        }
+
+        /// <summary>
+        /// A run's bytes as one stream, fetched in pieces of the same size, one request each, as they are read. Each
+        /// has its own stall: nothing for <see cref="Stall"/> ends the read with a <see cref="TimeoutException"/>.
+        /// </summary>
+        private class PieceStream : Stream
+        {
+            private readonly UpdateDownload _owner;
+            private readonly long _start, _length;
+            private readonly int _pieces;
+            private readonly CancellationToken _cancel;
+            private int _index;
+            private long _left;
+            private CancellationTokenSource _stall;
+            private HttpResponseMessage _response;
+            private CancellationTokenRegistration _registration;
+            private Stream _network;
+
+            public PieceStream(UpdateDownload owner, long start, long length, int pieces, CancellationToken cancel)
+            {
+                _owner = owner;
+                _start = start;
+                _length = length;
+                _pieces = (int) Math.Max(1, Math.Min(pieces, length));
+                _cancel = cancel;
+            }
+
+            private TimeoutException Stalled()
+            {
+                return new TimeoutException("nothing arrived for " + (int) _owner.Stall.TotalSeconds + " s");
+            }
+
+            private void Open()
+            {
+                var from = _start + _length * _index / _pieces;
+                var to = _start + _length * (_index + 1) / _pieces - 1;
+                _index++;
+                _stall = CancellationTokenSource.CreateLinkedTokenSource(_cancel);
+                _stall.CancelAfter(_owner.Stall);
+                try
+                {
+                    _response = _owner.GetRange(from, to, _stall.Token);
+                    // a cancel or a stall ends a read that is waiting
+                    _registration = _stall.Token.Register(_response.Dispose);
+                    _network = _response.Content.ReadAsStreamAsync().GetAwaiter().GetResult();
+                    _left = to - from + 1;
+                }
+                catch (Exception) when (_stall.IsCancellationRequested && !_cancel.IsCancellationRequested)
+                {
+                    throw Stalled();
+                }
+            }
+
+            private void Close()
+            {
+                _network?.Dispose();
+                _network = null;
+                _registration.Dispose();
+                _response?.Dispose();
+                _response = null;
+                _stall?.Dispose();
+                _stall = null;
+            }
+
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                if (count == 0)
+                    return 0;
+                if (_network == null)
+                {
+                    if (_index >= _pieces)
+                        return 0;
+                    Open();
+                }
+
+                int got;
+                try
+                {
+                    got = _network.Read(buffer, offset, (int) Math.Min(count, _left));
+                }
+                catch (Exception) when (_stall.IsCancellationRequested && !_cancel.IsCancellationRequested)
+                {
+                    throw Stalled();
+                }
+
+                if (got == 0)
+                    throw new EndOfStreamException("the update's download ended early");
+                _left -= got;
+                if (_left == 0)
+                    Close();
+                else
+                    _stall.CancelAfter(_owner.Stall);
+                return got;
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing)
+                    Close();
+                base.Dispose(disposing);
+            }
+
+            public override bool CanRead => true;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => throw new NotSupportedException();
+
+            public override long Position
+            {
+                get => throw new NotSupportedException();
+                set => throw new NotSupportedException();
+            }
+
+            public override void Flush()
+            {
+            }
+
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
         }
 
         /// <summary>

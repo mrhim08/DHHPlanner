@@ -550,6 +550,96 @@ namespace MissionPlanner.Utilities.Tests
             }
         }
 
+        [TestMethod]
+        public void ARangeThatStallsIsNotAskedForAgainAsItWas()
+        {
+            var server = new RangeServer(Zip(Files(), true));
+            using (var folder = new TempFolder())
+            {
+                var download = server.Download(folder.Path);
+                download.Stall = TimeSpan.FromMilliseconds(200);
+                var picked = ReadDirectory(server.Zip)
+                    .Where(a => a.Name == "plugins/a.dll" || a.Name == "version.txt").ToList();
+                var wanted = picked.ToDictionary(a => a, a => new UpdateDownload.ListedFile
+                {
+                    File = a.Name,
+                    Hash = Md5(Files()[a.Name])
+                });
+                var run = UpdateDownload.PlanRuns(picked, UpdateDownload.MergeGap, UpdateDownload.MaxRun).Single();
+                Assert.AreEqual(2, run.Entries.Count, "one run of both");
+                // the server sends the whole run's header and then nothing, though a part of it comes
+                server.Hangs = (from, to) => from == run.Start && to == run.End - 1;
+
+                Exception error = Capture(() => InvokeFetchRun(download, run, wanted, CancellationToken.None));
+
+                Assert.IsNull(error, error?.ToString());
+                Assert.IsTrue(server.Calls.Any(a => a.Key != run.Start || a.Value != run.End - 1),
+                    "a try with another range than the one that stalled");
+                foreach (var entry in picked)
+                    CollectionAssert.AreEqual(Files()[entry.Name],
+                        File.ReadAllBytes(Path.Combine(folder.Path, entry.Name + ".new")), entry.Name);
+                Assert.AreEqual(2, download.FilesDone, "files counted");
+                Assert.AreEqual(run.Length, download.Done, "bytes counted");
+            }
+        }
+
+        [TestMethod]
+        public void AOneFileRunThatStallsIsNotAskedForTheSameRangeMoreThanOnceAgain()
+        {
+            var server = new RangeServer(Zip(Files(), true));
+            using (var folder = new TempFolder())
+            {
+                var download = server.Download(folder.Path);
+                download.Stall = TimeSpan.FromMilliseconds(200);
+                ZipRunAndFile(server, out var run, out var wanted, out _, "plugins/a.dll");
+                server.Hangs = (from, to) => from == run.Start && to == run.End - 1;
+
+                Capture(() => InvokeFetchRun(download, run, wanted, CancellationToken.None));
+
+                // the first ask, and one more at most: the same ask again won't come out differently
+                Assert.IsTrue(server.Calls.Count(a => a.Key == run.Start && a.Value == run.End - 1) <= 2,
+                    "asks for the range that stalled: " + server.Calls.Count(a => a.Key == run.Start && a.Value == run.End - 1));
+            }
+        }
+
+        /// <summary>A body that sends nothing until the request is cancelled (as the stall ends it).</summary>
+        private class HangingStream : Stream
+        {
+            private readonly CancellationToken _cancel;
+
+            public HangingStream(CancellationToken cancel)
+            {
+                _cancel = cancel;
+            }
+
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                // never longer than a few seconds, so a test that isn't cancelled ends
+                _cancel.WaitHandle.WaitOne(TimeSpan.FromSeconds(5));
+                _cancel.ThrowIfCancellationRequested();
+                throw new TimeoutException("the test's hanging body was never cancelled");
+            }
+
+            public override bool CanRead => true;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => throw new NotSupportedException();
+
+            public override long Position
+            {
+                get => throw new NotSupportedException();
+                set => throw new NotSupportedException();
+            }
+
+            public override void Flush()
+            {
+            }
+
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        }
+
         private static string Md5(byte[] bytes)
         {
             using (var md5 = System.Security.Cryptography.MD5.Create())
@@ -667,6 +757,9 @@ namespace MissionPlanner.Utilities.Tests
             /// <summary>The first 206 answer lacks this many bytes at its end.</summary>
             public int CutLast;
 
+            /// <summary>Ranges (from, to) answered with a 206 whose body never comes.</summary>
+            public Func<long, long, bool> Hangs;
+
             private HttpResponseMessage SendText(string url, CancellationToken cancel)
             {
                 GetCalls++;
@@ -680,6 +773,16 @@ namespace MissionPlanner.Utilities.Tests
                 Calls.Add(new KeyValuePair<long, long>(from, to));
                 if (_script.Count > 0)
                     return new HttpResponseMessage(_script.Dequeue());
+
+                if (Hangs != null && Hangs(from, to))
+                {
+                    var hung = new HttpResponseMessage(HttpStatusCode.PartialContent)
+                    {
+                        Content = new StreamContent(new HangingStream(cancel))
+                    };
+                    hung.Content.Headers.ContentRange = new ContentRangeHeaderValue(from, to, Zip.Length);
+                    return hung;
+                }
 
                 to = Math.Min(to, Zip.Length - 1);
                 var part = new byte[to - from + 1];
