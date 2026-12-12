@@ -1,7 +1,7 @@
 ﻿#if !LIB
 // DHHPanel - built-in DHHPlanner plugin, compiled into MissionPlanner.exe (found by PluginLoader.InitPlugin "self"). Desktop only (guarded by !LIB).
 // Tab "DHH" trong Flight Data: trang thai VTOL, nut mode, checklist truoc bay, ARM/DISARM, kiem tra/ap preset tham so.
-// Doc ho so may bay tu <UserDataDir>\dhh-aircraft\*\profile.json (ghi de cua nguoi dung) hoac <RunningDir>\dhh-aircraft\ (di kem ung dung).
+// Doc ho so may bay tu thu muc do nguoi dung chon (luu theo ten may), mac dinh <UserDataDir>\dhh-aircraft\*\profile.json hoac <RunningDir>\dhh-aircraft\ (di kem ung dung).
 //
 // Quy tac EKF (check "ekf"): dat khi da nhan EKF_STATUS_REPORT (cs.ekfflags != 0) va cs.ekfstatus < 0.5.
 // cs.ekfstatus = max(variance) va HUD cua MP to vang khi > 0.5, do khi > 0.8; ta dung nguong vang lam ranh gioi "dat".
@@ -260,7 +260,7 @@ namespace DHH.Planner
         public bool EkfSeen;
         public string AssistMsg;
         public int ParamCount;
-        public int AutoProfileIndex = -1;
+        public Profile AutoProfile;   // matched profile itself (not an index: the list can be replaced meanwhile)
         public HashSet<string> Modes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public List<ParamRow> Rows = new List<ParamRow>();
         public bool[] AutoOk = new bool[0];
@@ -286,7 +286,8 @@ namespace DHH.Planner
             { "AIRSPEED_MAX", "ARSPD_FBW_MAX" }, { "ARSPD_FBW_MAX", "AIRSPEED_MAX" }
         };
 
-        private readonly List<Profile> profiles = new List<Profile>();
+        // Replaced as a whole on reload (never cleared in place): the snapshot thread reads the reference once.
+        private volatile List<Profile> profiles = new List<Profile>();
         private volatile Profile current;
         private Snapshot last;
         private bool userOverride, lastConnected, lastArmed, chosen;
@@ -302,9 +303,11 @@ namespace DHH.Planner
         private volatile int vibeTick;
         private string signature = "";
         private string loadErrors = "";
+        private ProfileFolder.Choice folder = new ProfileFolder.Choice { Folder = "" };
 
         private ComboBox cmbProfile;
-        private Label lblConn, lblProfileInfo, lblMsg;
+        private Label lblConn, lblProfileInfo, lblMsg, lblFolder;
+        private Button btnFolder, btnFolderDefault, btnFolderReload;
         private Label lblVtol, lblLanded, lblMode, lblAirspeed, lblWarn, lblAssist;
         private FlowLayoutPanel modePanel, checkPanel;
         private readonly List<Button> modeButtons = new List<Button>();
@@ -320,7 +323,13 @@ namespace DHH.Planner
                 BuildUi();
                 staleTimer = new System.Windows.Forms.Timer();
                 staleTimer.Interval = 1000;
-                staleTimer.Tick += H("staleTimer", () => { if (!IsDisposed && last != null) ApplyGating(last); });
+                staleTimer.Tick += H("staleTimer", () =>
+                {
+                    FinishLoad();   // picks up a finished folder read when PostUi could not deliver it
+                    if (IsDisposed) return;
+                    if (last != null) ApplyGating(last);
+                    else UpdateFolderUi();
+                });
                 staleTimer.Start();
             }
             catch (Exception ex) { Log("BuildUi", ex); }
@@ -432,6 +441,19 @@ namespace DHH.Planner
             lblConn = Lbl("Chưa kết nối", 10, true);
             lblProfileInfo = Lbl("", 9, false);
             lblMsg = Lbl("", 10, true);
+            lblFolder = Lbl("", 9, false);
+            var frow = Flow(FlowDirection.LeftToRight);
+            btnFolder = Btn("Chọn thư mục...", 150, 32);
+            btnFolderDefault = Btn("Mặc định", 100, 32);
+            btnFolderReload = Btn("Nạp lại", 100, 32);
+            btnFolder.Click += H("folderChoose", OnChooseFolder);
+            btnFolderDefault.Click += H("folderDefault", OnFolderDefault);
+            btnFolderReload.Click += H("folderReload", OnFolderReload);
+            frow.Controls.Add(btnFolder);
+            frow.Controls.Add(btnFolderDefault);
+            frow.Controls.Add(btnFolderReload);
+            fh.Controls.Add(lblFolder);
+            fh.Controls.Add(frow);
             fh.Controls.Add(cmbProfile);
             fh.Controls.Add(lblConn);
             fh.Controls.Add(lblProfileInfo);
@@ -517,47 +539,256 @@ namespace DHH.Planner
 
         // ---------- ho so
 
+        // Result of reading a profile folder (built on a background thread, applied on the UI thread).
+        private class LoadResult
+        {
+            public ProfileFolder.Choice Folder;
+            public List<Profile> List = new List<Profile>();
+            public string Errors = "";
+            public string SaveError;   // set when the folder choice could not be written to config.xml
+        }
+
+        private volatile bool loading;      // a folder read is in flight (set and cleared on the UI thread)
+        private bool everLoaded;            // the first load of the session has been applied
+        private bool armedLatch;            // vehicle last seen armed; only a live disarmed reading clears it
+        private LoadResult loadResult;      // handed from the background thread to the UI thread
+
+        // Starts reading the profile folder in the background; the swap happens in FinishLoad.
         public void LoadProfilesSafe()
+        {
+            BeginLoad(null);
+        }
+
+        private void BeginLoad(string saveError)
         {
             try
             {
-                profiles.Clear();
-                var err = new StringBuilder();
-                var root0 = Path.Combine(Settings.GetUserDataDirectory(), "dhh-aircraft");
-                if (!Directory.Exists(root0))
-                    root0 = Path.Combine(Settings.GetRunningDirectory(), "dhh-aircraft");
-                if (!Directory.Exists(root0))
+                if (loading || IsDisposed) return;
+                loading = true;
+                UpdateFolderUi();
+                SetMsg("Đang nạp hồ sơ...", false);
+                var configured = Settings.Instance[FolderSettingKey()];
+                var userDir = Path.Combine(Settings.GetUserDataDirectory(), "dhh-aircraft");
+                var installDir = Path.Combine(Settings.GetRunningDirectory(), "dhh-aircraft");
+                Task.Run(() =>
                 {
-                    err.AppendLine("Chưa có hồ sơ máy bay. Đặt hồ sơ vào " + Path.Combine(Settings.GetUserDataDirectory(), "dhh-aircraft"));
-                }
-                else
-                {
-                    foreach (var d in Directory.GetDirectories(root0))
+                    LoadResult r;
+                    try { r = ReadProfiles(configured, userDir, installDir); }
+                    catch (Exception ex)
                     {
-                        var pj = Path.Combine(d, "profile.json");
-                        if (!File.Exists(pj)) continue;
-                        try { profiles.Add(Profile.Load(pj)); }
-                        catch (Exception ex) { err.AppendLine(Path.GetFileName(d) + ": " + ex.Message); Log("Profile " + d, ex); }
+                        Log("ReadProfiles", ex);
+                        r = new LoadResult { Folder = new ProfileFolder.Choice { Folder = "", Missing = true }, Errors = "Lỗi tải hồ sơ: " + ex.Message };
                     }
-                    if (profiles.Count == 0 && err.Length == 0)
-                        err.AppendLine("Chưa có hồ sơ máy bay trong " + root0);
-                }
-                loadErrors = err.ToString().Trim();
-
-                cmbProfile.Items.Clear();
-                foreach (var p in profiles) cmbProfile.Items.Add(p);
-                if (profiles.Count > 0)
-                {
-                    cmbProfile.SelectedIndex = 0;
-                    ApplyProfile(profiles[0]);
-                }
-                if (loadErrors.Length > 0) SetMsg(loadErrors, true);
+                    r.SaveError = saveError;
+                    loadResult = r;
+                    // Not PostUi: without a handle it would run FinishLoad right here on this pool thread.
+                    // Without a handle (or on failure) the 1 s UI timer picks the result up.
+                    try { if (IsHandleCreated && !IsDisposed) BeginInvoke((Action)FinishLoad); }
+                    catch (Exception ex) { Log("FinishLoad post", ex); }
+                    if (IsDisposed) loading = false;
+                });
             }
             catch (Exception ex)
             {
+                loading = false;
                 Log("LoadProfiles", ex);
                 SetMsg("Lỗi tải hồ sơ: " + ex.Message, true);
             }
+        }
+
+        // Background thread: touches the folder and the files only, never the UI or the fields the UI uses.
+        private static LoadResult ReadProfiles(string configured, string userDir, string installDir)
+        {
+            var r = new LoadResult();
+            var err = new StringBuilder();
+            var choice = ProfileFolder.Resolve(configured, userDir, installDir, Directory.Exists);
+            r.Folder = choice;
+            if (choice.Missing)
+            {
+                err.AppendLine(choice.Custom
+                    ? "Thư mục hồ sơ không tồn tại: " + choice.Folder
+                    : "Chưa có hồ sơ máy bay. Đặt hồ sơ vào " + userDir);
+            }
+            else
+            {
+                try
+                {
+                    foreach (var d in Directory.GetDirectories(choice.Folder))
+                    {
+                        var pj = Path.Combine(d, "profile.json");
+                        if (!File.Exists(pj)) continue;
+                        try
+                        {
+                            var prof = Profile.Load(pj);
+                            var skip = ProfileFolder.SkipReason(prof.Firmware);
+                            if (skip != null) err.AppendLine(Path.GetFileName(d) + ": " + skip);
+                            else r.List.Add(prof);
+                        }
+                        catch (Exception ex) { err.AppendLine(Path.GetFileName(d) + ": " + ex.Message); Log("Profile " + d, ex); }
+                    }
+                }
+                catch (Exception ex) { err.AppendLine("Không đọc được thư mục hồ sơ: " + ex.Message); Log("Profile folder", ex); }
+                if (r.List.Count == 0 && err.Length == 0)
+                    err.AppendLine("Chưa có hồ sơ máy bay trong " + choice.Folder);
+            }
+            r.Errors = err.ToString().Trim();
+            return r;
+        }
+
+        // UI thread only. Idempotent: BeginInvoke and the 1 s timer both call it, the first one takes the result.
+        // (Loaded() runs on the UI thread: MainV2.cs:3733 Application.Idle -> PluginLoader.PluginInit; the timer is made there too.)
+        private void FinishLoad()
+        {
+            var r = System.Threading.Interlocked.Exchange(ref loadResult, null);
+            if (r == null) return;
+            try
+            {
+                if (IsDisposed) return;
+                string head = r.SaveError == null ? "" : r.SaveError + "\r\n";
+                // The vehicle may have been armed (or a command started) during the read: keep the old profiles then.
+                if (everLoaded && !(ProfileFolder.CanChange(FolderArmed(true), busy)))
+                {
+                    SetMsg(head + "Chưa áp dụng thư mục hồ sơ vì máy bay đang ARM hoặc đang có lệnh chạy. Hồ sơ cũ được giữ. Lựa chọn mới đã lưu, sẽ có hiệu lực khi bấm Nạp lại (sau khi DISARM) hoặc mở lại ứng dụng.", true);
+                    return;
+                }
+                everLoaded = true;
+                folder = r.Folder;
+                loadErrors = r.Errors;
+                var list = r.List;
+
+                // Swap the whole list, then forget everything tied to the old profiles.
+                profiles = list;
+                userOverride = false;
+                chosen = false;
+                last = null;
+                cmbProfile.Items.Clear();
+                foreach (var p in list) cmbProfile.Items.Add(p);
+                if (list.Count > 0)
+                {
+                    cmbProfile.SelectedIndex = 0;
+                    ApplyProfile(list[0]);
+                }
+                else
+                {
+                    cmbProfile.SelectedIndex = -1;
+                    ApplyProfile(null);
+                }
+                btnApply.Enabled = false;
+                if (loadErrors.Length > 0) SetMsg(head + loadErrors, true);
+                else SetMsg(head + "Đã nạp " + list.Count + " hồ sơ từ " + folder.Folder + ".", r.SaveError != null);
+            }
+            catch (Exception ex)
+            {
+                Log("FinishLoad", ex);
+                SetMsg("Lỗi tải hồ sơ: " + ex.Message, true);
+            }
+            finally
+            {
+                loading = false;
+                if (!IsDisposed) UpdateFolderUi();
+            }
+        }
+
+        private static string FolderSettingKey()
+        {
+            return ProfileFolder.SettingKey(Environment.MachineName);
+        }
+
+        // Last seen armed counts as armed (lost or stale link included). At click time, also ask the link directly.
+        private bool FolderArmed(bool askLink)
+        {
+            if (armedLatch) return true;
+            if (!askLink) return false;
+            try
+            {
+                var com = MainV2.comPort;
+                return com != null && com.BaseStream != null && com.BaseStream.IsOpen && com.MAV.cs.armed;
+            }
+            catch (Exception ex) { Log("FolderArmed", ex); return false; }
+        }
+
+        private void UpdateFolderUi()
+        {
+            lblFolder.Text = everLoaded
+                ? "Thư mục hồ sơ: " + folder.Folder + (folder.Custom ? "" : " (mặc định)") + (folder.Missing ? " - KHÔNG TỒN TẠI" : "")
+                : "Thư mục hồ sơ: đang xác định...";
+            lblFolder.ForeColor = folder.Missing ? ColBad : ThemeManager.TextColor;
+            bool can = !loading && ProfileFolder.CanChange(FolderArmed(false), busy);
+            btnFolder.Enabled = can;
+            btnFolderDefault.Enabled = can && folder.Custom;
+            btnFolderReload.Enabled = can;
+            foreach (var b in new[] { btnFolder, btnFolderDefault, btnFolderReload })
+            {
+                b.BackColor = b.Enabled ? ColVtol : ColDisabled;
+                b.ForeColor = Color.White;
+            }
+        }
+
+        // Checked before and after the folder dialog: the vehicle may have been armed meanwhile.
+        private bool FolderChangeOrRefuse()
+        {
+            if (loading)
+            {
+                SetMsg("Đang nạp hồ sơ, thử lại sau.", true);
+                return false;
+            }
+            if (FolderArmed(true))
+            {
+                armedLatch = true;
+                SetMsg("Từ chối đổi thư mục hồ sơ: lần cuối thấy máy bay đang ARM. Kết nối lại để xác nhận đã DISARM, hoặc mở lại ứng dụng.", true);
+                UpdateFolderUi();
+                return false;
+            }
+            if (busy)
+            {
+                SetMsg("Từ chối đổi thư mục hồ sơ: đang có lệnh chạy.", true);
+                UpdateFolderUi();
+                return false;
+            }
+            return true;
+        }
+
+        private void SaveFolderAndReload(string value)
+        {
+            string saveError = null;
+            try
+            {
+                Settings.Instance[FolderSettingKey()] = value;
+                Settings.Instance.Save();
+            }
+            catch (Exception ex)
+            {
+                Log("save folder", ex);
+                saveError = "Không lưu được cấu hình (" + ex.Message + "): lần mở sau sẽ về thư mục cũ.";
+            }
+            BeginLoad(saveError);
+        }
+
+        private void OnChooseFolder()
+        {
+            if (!FolderChangeOrRefuse()) return;
+            string picked;
+            using (var dlg = new FolderBrowserDialog())
+            {
+                dlg.Description = "Chọn thư mục chứa hồ sơ máy bay (mỗi máy bay một thư mục con có profile.json)";
+                if (!folder.Missing && folder.Folder.Length > 0) dlg.SelectedPath = folder.Folder;
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                picked = dlg.SelectedPath;
+            }
+            if (!FolderChangeOrRefuse()) return;
+            SaveFolderAndReload(picked);
+        }
+
+        private void OnFolderDefault()
+        {
+            if (!FolderChangeOrRefuse()) return;
+            SaveFolderAndReload("");
+        }
+
+        private void OnFolderReload()
+        {
+            if (!FolderChangeOrRefuse()) return;
+            BeginLoad(null);
         }
 
         private void ApplyProfile(Profile p)
@@ -569,7 +800,12 @@ namespace DHH.Planner
             modePanel.Controls.Clear();
             checkPanel.Controls.Clear();
             itemControls.Clear();
-            if (p == null) return;
+            if (p == null)
+            {
+                lblProfileInfo.Text = "";
+                lvParams.Items.Clear();
+                return;
+            }
 
             lblProfileInfo.Text = p.Description + (string.IsNullOrEmpty(p.Status) ? "" : "\r\n" + p.Status);
             lblProfileInfo.ForeColor = (p.Status ?? "").IndexOf("DRAFT", StringComparison.OrdinalIgnoreCase) >= 0 ? ColBad : lblConn.ForeColor;
@@ -819,11 +1055,12 @@ namespace DHH.Planner
             }
 
             // tu chon ho so
-            for (int i = 0; i < profiles.Count; i++)
+            var list = profiles;   // read once: a reload swaps the whole list
+            for (int i = 0; i < list.Count; i++)
             {
-                if (s.Live && s.ParamCount > 0 && MatchesProfile(profiles[i], s.Firmware, s.ParamCount, has, get))
+                if (s.Live && s.ParamCount > 0 && MatchesProfile(list[i], s.Firmware, s.ParamCount, has, get))
                 {
-                    s.AutoProfileIndex = i;
+                    s.AutoProfile = list[i];
                     break;
                 }
             }
@@ -970,10 +1207,14 @@ namespace DHH.Planner
 
         private bool AllManualTicked()
         {
-            foreach (var kv in itemControls)
+            var p = current;
+            if (p == null) return false;
+            foreach (var it in p.Items)
             {
-                var cb = kv.Value as CheckBox;
-                if (cb != null && !cb.Checked) return false;
+                if (it.IsAuto) continue;
+                Control c;
+                var cb = itemControls.TryGetValue(it, out c) ? c as CheckBox : null;
+                if (cb == null || !cb.Checked) return false;   // a manual item without its checkbox counts as not ticked
             }
             return true;
         }
@@ -1014,6 +1255,7 @@ namespace DHH.Planner
                 b.BackColor = !avail ? ColDisabled : (active ? ColActive : (m.Group == "vtol" ? ColVtol : ColFw));
                 b.ForeColor = active ? Color.Black : Color.White;
             }
+            UpdateFolderUi();
             if (s != null && (!ui || (s.Connected && !s.Fresh)))
             {
                 lblConn.Text = "MẤT TÍN HIỆU / dữ liệu cũ";
@@ -1028,6 +1270,7 @@ namespace DHH.Planner
                 if (IsDisposed) return;
                 last = s;
                 lastApplyTick = Environment.TickCount == 0 ? 1 : Environment.TickCount;
+                armedLatch = ProfileFolder.ArmedLatch(armedLatch, s.Live, s.Armed);   // before any early return below
 
                 // mat ket noi -> reset
                 if (lastConnected && !s.Live)
@@ -1045,19 +1288,21 @@ namespace DHH.Planner
                 // tu chon ho so
                 if (!userOverride)
                 {
-                    if (s.AutoProfileIndex >= 0 && s.AutoProfileIndex < profiles.Count)
+                    var auto = s.AutoProfile;
+                    int autoIndex = auto == null ? -1 : profiles.IndexOf(auto);
+                    if (autoIndex >= 0)
                     {
                         chosen = true;
-                        if (!ReferenceEquals(profiles[s.AutoProfileIndex], current))
+                        if (!ReferenceEquals(auto, current))
                         {
-                            cmbProfile.SelectedIndex = s.AutoProfileIndex;
-                            ApplyProfile(profiles[s.AutoProfileIndex]);
+                            cmbProfile.SelectedIndex = autoIndex;
+                            ApplyProfile(auto);
                             return; // snapshot tiep theo se dung ho so moi
                         }
                     }
-                    else
+                    else if (auto == null)
                     {
-                        chosen = false;
+                        chosen = false;   // (a match left over from before a reload is ignored, not treated as "no match")
                     }
                 }
                 if (!ReferenceEquals(s.Profile, current)) return;

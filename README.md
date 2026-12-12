@@ -22,7 +22,7 @@ See [CHANGES.md](CHANGES.md) for the full list.
 
 ## Aircraft profiles
 
-An aircraft profile holds an aircraft's operator modes, preflight checklist, warning limits and parameter preset. No profile ships with the application yet. To use one, put it in `<data folder>\dhh-aircraft\<id>\` (the data folder is `Documents\DHHPlanner`). Without a profile the DHH tab says so and Apply preset stays disabled. A draft eCobra profile is kept in [DHH/profiles-draft](DHH/profiles-draft) and is not confirmed.
+An aircraft profile holds an aircraft's operator modes, preflight checklist, warning limits and parameter preset. No profile ships with the application yet. To use one, put it in `<data folder>\dhh-aircraft\<id>\` (the data folder is `Documents\DHHPlanner`). The DHH tab can also read profiles from another folder (one sub-folder per aircraft, each with a `profile.json`): use "Chọn thư mục..." in the tab; the choice is remembered per computer and "Mặc định" goes back to the default. A profile without `match.firmware` is skipped. Without a profile the DHH tab says so and Apply preset stays disabled. A draft eCobra profile is kept in [DHH/profiles-draft](DHH/profiles-draft) and is not confirmed.
 
 ## Build from source
 
