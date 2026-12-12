@@ -35,13 +35,14 @@ A **DHH** tab in the Flight Data screen, driven by an aircraft profile:
   stays disabled. The tab can read profiles from any folder you choose ("Chọn thư mục...", remembered per
   computer; "Mặc định" goes back to the default). A chosen folder that is gone shows in red with no
   profiles. A profile without `match.firmware` is skipped with a note. The folder can only be changed
-  while the vehicle is disarmed.
+  while the vehicle is disarmed. The optional `flightStatus` key of `profile.json` is shown above `status`.
 - **VTOL status.** Multicopter / fixed-wing / transition state, landed state, mode, airspeed against
   the minimum airspeed, low-airspeed and Q_ASSIST warnings.
 - **Operator mode buttons.** Large buttons for the profile's modes only; VTOL and fixed-wing modes in
   different colours; risky changes ask for confirmation and the result is confirmed from telemetry.
 - **Preflight checklist.** Automatic checks (link, profile, parameters, GPS, EKF, battery, airspeed
-  sensor, vibration, PreArm) plus manual items. ARM is only available when everything passes;
+  sensor, vibration, PreArm) plus manual items. ARM is only available when everything passes,
+  including the selected profile matching the vehicle, even if the profile's checklist omits that item;
   manual ticks reset after every flight and on disconnect.
 - **Parameter check.** Compares the vehicle with the profile's preset, shows each difference and can
   write the preset (never while armed) after listing every change. Parameters the vehicle does not list

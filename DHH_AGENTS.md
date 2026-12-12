@@ -41,7 +41,7 @@ the application self-update keys point at DHH.
 
 ### DHH panel safety rules (do not weaken)
 - ARM is enabled only with a live link (packet < 2 s old), disarmed, every auto check passing,
-  every manual item ticked, and the built-in prearm/GPS/EKF checks passing even if a profile's
+  every manual item ticked, and the built-in prearm/GPS/EKF/profile-match checks passing even if a profile's
   checklist omits them. Unknown/no-data counts as fail. Never force-arm.
 - "Apply preset" refuses while armed, needs a firmware match and an explicitly matched or chosen
   profile, and lists every `NAME: old -> new` before writing.

@@ -143,7 +143,25 @@ namespace DHH.Planner
 
     internal class Profile
     {
-        public string Id, Name, Description, Status, Dir, Firmware;
+        public string Id, Name, Description, Status, FlightStatus = "", Dir, Firmware;
+        // flightStatus (neu co) truoc, roi status; chi de hien thi
+        public string StatusText
+        {
+            get { return string.Join("\r\n", new[] { FlightStatus, Status }.Where(t => !string.IsNullOrEmpty(t))); }
+        }
+        public bool IsDraft
+        {
+            get
+            {
+                foreach (var t in new[] { FlightStatus, Status })
+                {
+                    var n = (t ?? "").Normalize(NormalizationForm.FormC);
+                    if (n.IndexOf("DRAFT", StringComparison.OrdinalIgnoreCase) >= 0
+                        || n.IndexOf("CHƯA BAY", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                }
+                return false;
+            }
+        }
         public Dictionary<string, double> RequireParams = new Dictionary<string, double>();
         public List<ModeDef> Modes = new List<ModeDef>();
         public List<CheckItem> Items = new List<CheckItem>();
@@ -162,6 +180,7 @@ namespace DHH.Planner
             p.Name = (string)o["name"] ?? p.Id;
             p.Description = (string)o["description"] ?? "";
             p.Status = (string)o["status"] ?? "";
+            p.FlightStatus = (string)o["flightStatus"] ?? "";
             var m = o["match"] as JObject;
             if (m != null)
             {
@@ -216,6 +235,7 @@ namespace DHH.Planner
             // cac check an toan bat buoc: them vao neu checklist bo sot (hien thi nhu muc ngam dinh)
             var required = new[]
             {
+                new[] { "profileMatch", "Hồ sơ khớp máy bay (mặc định)" },
                 new[] { "prearm", "Không có lỗi PreArm (mặc định)" },
                 new[] { "gps", "GPS 3D fix, đủ vệ tinh, HDOP đạt (mặc định)" },
                 new[] { "ekf", "EKF ổn định (mặc định)" }
@@ -807,8 +827,8 @@ namespace DHH.Planner
                 return;
             }
 
-            lblProfileInfo.Text = p.Description + (string.IsNullOrEmpty(p.Status) ? "" : "\r\n" + p.Status);
-            lblProfileInfo.ForeColor = (p.Status ?? "").IndexOf("DRAFT", StringComparison.OrdinalIgnoreCase) >= 0 ? ColBad : lblConn.ForeColor;
+            lblProfileInfo.Text = p.Description + (string.IsNullOrEmpty(p.StatusText) ? "" : "\r\n" + p.StatusText);
+            lblProfileInfo.ForeColor = p.IsDraft ? ColBad : lblConn.ForeColor;
 
             foreach (var m in p.Modes)
             {
@@ -1100,8 +1120,7 @@ namespace DHH.Planner
                 s.AutoDetail[i] = d;
             }
             // dieu kien cung, danh gia trong code ke ca khi checklist JSON bo sot
-            string dd;
-            s.HardOk = Eval("prearm", s, prof, out dd) && Eval("gps", s, prof, out dd) && Eval("ekf", s, prof, out dd);
+            s.HardOk = HardChecksOk(s, prof);
             return s;
         }
 
@@ -1125,6 +1144,12 @@ namespace DHH.Planner
                 }
             }
             return row;
+        }
+
+        internal static bool HardChecksOk(Snapshot s, Profile p)
+        {
+            string d;
+            return Eval("prearm", s, p, out d) && Eval("gps", s, p, out d) && Eval("ekf", s, p, out d) && Eval("profileMatch", s, p, out d);
         }
 
         // Danh gia mot check tu dong. "Chua biet" luon tinh la that bai.
@@ -1548,7 +1573,7 @@ namespace DHH.Planner
 
             var sb = new StringBuilder();
             sb.AppendLine("Máy bay: sysid " + s.SysId + ", firmware " + s.Firmware);
-            sb.AppendLine("Hồ sơ: " + p + (string.IsNullOrEmpty(p.Status) ? "" : "  [" + p.Status + "]"));
+            sb.AppendLine("Hồ sơ: " + p + (string.IsNullOrEmpty(p.FlightStatus) && string.IsNullOrEmpty(p.Status) ? "" : "  [" + string.Join(" - ", new[] { p.FlightStatus, p.Status }.Where(t => !string.IsNullOrEmpty(t))) + "]"));
             if (reqOnly)
             {
                 sb.AppendLine();
