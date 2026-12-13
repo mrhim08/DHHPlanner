@@ -228,7 +228,7 @@ A dedicated USB auto-connect path with VID coverage for all common flight contro
 The connect corner's port list follows serial ports as they are plugged in and out, and is read again each time it opens and closes. The ports and their names are read in the background, so the list never holds up the window: an open list takes the ports that come and loses those that go without moving the pick, and names fill in as they are found. Each port shows its device's name, including USB serial devices Windows' serial port list leaves out (most flight controllers), and a device later given the same port is named afresh.
 
 ## ELRS
-ELRS airport support added.
+ELRS airport support added. Connecting to and disconnecting from an ESP32 device over USB serial (an ELRS transmitter, for one) never resets it: a link opens with DTR and RTS both asserted, changed in an order that can't reset the chip, and they are dropped RTS first on close.
 
 ---
 
@@ -298,6 +298,11 @@ A window (`Ctrl+L`, or LRH Dashboard in the Tools window) with the LRH logo in w
 - The last 60 s of battery voltage, current, power, Wh/km, mAh/km, MAVLink packets per second down and up (with the bytes per second and link quality), and the radio's local and remote RSSI, each with its latest reading and the minute's low, mean and high
 - The range left (the charge left, from `BATT_CAPACITY` or the battery's remaining %, over the last minute's efficiency), the distance to home, the margin, the time left, and the range against the distance to home over the minute
 - A banner that turns amber when the range left is under 1.3× the distance to home, and flashes red when it is under the distance to home
+- Live, Bingo and PPS tabs; **Load PPS…** reads a Performance Prediction Software export (the airspeed sweep and the airframe summary) and remembers it
+- **Bingo**: for each waypoint of the vehicle's mission (else the PLAN screen's), its distance from home, the battery predicted on arrival and the bingo level (the battery to RTL straight home from there plus a margin you set), from the PPS power at the cruise airspeed, the climbs, `DO_CHANGE_SPEED`, loiters and the live wind; the first waypoint below bingo is the point of no return, and in flight it starts from the vehicle's position and the energy used
+- Bingo shows the estimated pack voltage under cruise load beside each battery % (on arrival and at bingo), from the chemistry (Li-ion, LiPo or LiHV), the cells in series (from the live voltage, or set) and in parallel, and the internal resistance per cell, or the pack's resistance estimated live from the voltage's answer to throttle steps
+- A margin of 0% is Mo mode
+- **PPS**: in steady, level, straight flight, the power, current, throttle, Wh/km, pitch and prop RPM against the PPS prediction at the airspeed flown, and the PPS power curve with the session's steady readings over it
 - The spectrogram moves to `Ctrl+Shift+L`
 
 ---
@@ -308,6 +313,7 @@ A window (`Ctrl+L`, or LRH Dashboard in the Tools window) with the LRH logo in w
 The WPOverlay2 rendering pipeline with its MissionStyleEditor, `MissionSegmentizer` arcs, `GMapRoute` arrow modes, `GMapMarkerWP` marker types with centred text, the plane return-path command, and correct `DO_LAND_START` Z units.
 
 ## Fork Additions
+- **Insert Wp → Dynamic placement** on the PLAN map's right-click menu: a line follows the mouse from the last waypoint (or home) with its heading and distance, and a left click places a regular waypoint there; right click or Escape cancels
 - **Terrain profile** along the foot of the PLAN map: the mission's altitude in the theme's accent over the ground under its route, with its length, peak and least clearance, places it goes below the terrain in red, and a readout and map marker for the point under the pointer; it folds to a slim bar, and takes the place of upstream's Map Tool → Elevation Graph dialog
 - The terrain profile shows the rally points in purple, at the route's nearest point or, without a mission, along a line through them, and follows spline legs along the map's curve
 - While connected, the terrain profile shows the vehicle's fence: the ceiling and floor (red when it will hold to them, grey when off or not in `FENCE_TYPE`) and where the route crosses the fence circle, which the PLAN map draws too; points outside the fence are ringed in red and named in its header (after upstream PR [#3813](https://github.com/ArduPilot/MissionPlanner/pull/3813))
@@ -460,7 +466,7 @@ Settings, logs, map tiles, offline maps, elevation data and caches live in `Prog
 
 # Upstream Base
 
-DHHPlanner is based on TitanPlanner `development`, which merges ArduPilot/MissionPlanner `master` regularly, and includes TitanPlanner as of 2026-12-07. What that brings in:
+DHHPlanner is based on TitanPlanner `development`, which merges ArduPilot/MissionPlanner `master` regularly, and includes TitanPlanner as of 2026-12-13. What that brings in:
 TitanPlanner tracks `upstream/master` and currently includes upstream as of 2026-10-25. Where the two conflict, the fork keeps its own UI (HUD layout, Actions tab, Motor Setup, Battery Monitor, Radio Calibration, themed tabs) and takes upstream's fixes. Upstream capabilities in this build that users may notice:
 
 - 32-bit MAVLink system IDs everywhere (GCS id, vehicle lists, map markers)
