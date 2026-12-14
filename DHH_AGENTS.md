@@ -37,11 +37,11 @@ the application self-update keys point at DHH.
 | Feature | Files |
 |---|---|
 | DHH panel (FlightData tab "DHH"): VTOL state, operator mode buttons, preflight checklist gating ARM, parameter-vs-preset check | `DHH/DHHPanel.cs` (compiled into the exe, desktop only) |
-| Aircraft profiles | Confirmed profiles: `DHH/dhh-aircraft/<id>/profile.json`, `checklist.json`, `params/*.param`, copied to the output as `dhh-aircraft\` (none yet); a folder of the same name in the user data dir overrides it. Unconfirmed drafts (eCobra) live in `DHH/profiles-draft/<id>/`, are not packaged, and `Program.CleanupFiles` deletes an install's old `dhh-aircraft\ecobra`. Only move a profile into `DHH/dhh-aircraft/` once the design team confirms it, and then remove the eCobra delete block in `Program.CleanupFiles` |
+| Aircraft profiles | Confirmed profiles: `DHH/dhh-aircraft/<id>/profile.json`, `checklist.json`, `params/*.param`, copied to the output as `dhh-aircraft\` (none yet); a folder of the same name in the user data dir overrides it. The DHH tab can read another folder instead (`ProfileFolder`, setting `dhh_profile_folder_<MACHINE>`, only `A-Z 0-9 _` because `Settings.Save` silently drops keys with other characters; read in the background; a chosen folder that is gone yields no profiles, never the default; changing it needs disarmed, not busy and not loading, and a last-seen-armed latch keeps it locked after the link is lost). Unconfirmed drafts (eCobra) live in `DHH/profiles-draft/<id>/`, are not packaged, and `Program.CleanupFiles` deletes an install's old `dhh-aircraft\ecobra`. Only move a profile into `DHH/dhh-aircraft/` once the design team confirms it, and then remove the eCobra delete block in `Program.CleanupFiles` |
 
 ### DHH panel safety rules (do not weaken)
 - ARM is enabled only with a live link (packet < 2 s old), disarmed, every auto check passing,
-  every manual item ticked, and the built-in prearm/GPS/EKF checks passing even if a profile's
+  every manual item ticked, and the built-in prearm/GPS/EKF/profile-match checks passing even if a profile's
   checklist omits them. Unknown/no-data counts as fail. Never force-arm.
 - "Apply preset" refuses while armed, needs a firmware match and an explicitly matched or chosen
   profile, and lists every `NAME: old -> new` before writing.
