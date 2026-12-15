@@ -142,6 +142,74 @@ namespace MissionPlanner
         }
 
         /// <summary>
+        /// An update run as admin by the app waits for it to exit, its files being in use until then.
+        /// </summary>
+        private static bool PlannerExited()
+        {
+            var pid = ElevatedUpdate.PlannerPid(args);
+            if (pid == null || ElevatedUpdate.WaitForExit(pid.Value, TimeSpan.FromSeconds(60)))
+                return true;
+
+            log.Warn("DHHPlanner (" + pid + ") is still running, not updating");
+            CustomMessageBox.Show("DHHPlanner is still running. Close it, then update again.", "Update");
+            return false;
+        }
+
+        /// <summary>
+        /// The update, and for the admin run of one that ends without the Updater started (the download was closed
+        /// or failed) the app opened again, as the user, or nothing would.
+        /// </summary>
+        private static void RunUpdate()
+        {
+            try
+            {
+                Utilities.Update.DoUpdate();
+            }
+            catch (Exception ex)
+            {
+                log.Error("Update Failed", ex);
+            }
+
+            if (ElevatedUpdate.PlannerPid(args) != null && !Utilities.Update.UpdaterStarted)
+            {
+                log.Info("The update didn't finish, opening the app again");
+                ElevatedUpdate.RestartAsUser(Application.ExecutablePath);
+            }
+        }
+
+        /// <summary>
+        /// Configures log4net. The admin run of an update logs to MissionPlanner-update.log in the install folder,
+        /// which only admins can write, and not in the data folder a user owns; without the config it doesn't log to
+        /// a file. A normal run frees a log an older admin run left that it can't write.
+        /// </summary>
+        private static void ConfigureLog(log4net.Repository.ILoggerRepository repository)
+        {
+            if (ElevatedUpdate.PlannerPid(args) != null)
+            {
+                try
+                {
+                    var section = System.Configuration.ConfigurationManager.GetSection("log4net") as System.Xml.XmlElement;
+                    if (section != null)
+                        XmlConfigurator.Configure(repository, ElevatedUpdate.UpdateLogConfig(section,
+                            Path.Combine(Path.GetDirectoryName(Application.ExecutablePath),
+                                "MissionPlanner-update.log")));
+                }
+                catch
+                {
+                    // no log file
+                }
+
+                return;
+            }
+
+            if (Environment.OSVersion.Platform == PlatformID.Win32NT && !ElevatedUpdate.IsAdmin())
+                ElevatedUpdate.FreeLog(Environment.ExpandEnvironmentVariables(
+                    @"%ALLUSERSPROFILE%\" + Settings.AppConfigName + @"\MissionPlanner.log"));
+
+            XmlConfigurator.Configure(repository);
+        }
+
+        /// <summary>
         /// .NET's multicore JIT: the methods the last launch compiled are compiled again on other cores as this one
         /// starts, from the profile it recorded, so most of them are ready when the startup reaches them. The profile
         /// is in the user's local app data and written as the app exits.
@@ -284,8 +352,11 @@ namespace MissionPlanner
             Thread = Thread.CurrentThread;
 
             System.Windows.Forms.Application.EnableVisualStyles();
-            XmlConfigurator.Configure(LogManager.GetRepository(Assembly.GetCallingAssembly()));
-            DataFolderMigration.StartBackgroundCopy();
+            ConfigureLog(LogManager.GetRepository(Assembly.GetCallingAssembly()));
+            // not as the admin run of an update: what it copies would belong to admins, and the next normal launch
+            // carries on with it
+            if (ElevatedUpdate.PlannerPid(args) == null)
+                DataFolderMigration.StartBackgroundCopy();
             if (Environment.OSVersion.Platform == PlatformID.Unix)
             {
                 var repository = LogManager.GetRepository() as Hierarchy;
@@ -321,14 +392,16 @@ namespace MissionPlanner
 
             if (args.Length > 0 && args[0] == "/update")
             {
-                Utilities.Update.DoUpdate();
+                if (PlannerExited())
+                    RunUpdate();
                 return;
             }
 
             if (args.Length > 0 && args[0] == "/updatebeta")
             {
                 Utilities.Update.dobeta = true;
-                Utilities.Update.DoUpdate();
+                if (PlannerExited())
+                    RunUpdate();
                 return;
             }
 

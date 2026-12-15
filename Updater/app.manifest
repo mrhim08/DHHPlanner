@@ -16,8 +16,8 @@
             Remove this element if your application requires this virtualization for backwards
             compatibility.
         -->
-        <!-- as the user: the installer opens the install folder to everyone, and the planner has just written the
-             new files into it. Where the folder still refuses, the updater asks for admin itself (Program.RestartElevated). -->
+        <!-- as the user: where the install folder refuses a move (the installer lets only admins write it),
+             the updater asks for admin itself (Program.RestartElevated). -->
         <requestedExecutionLevel level="asInvoker" uiAccess="false" />
       </requestedPrivileges>
       <applicationRequestMinimum>

@@ -28,6 +28,9 @@ namespace MissionPlanner.Utilities
         public static bool dobeta = false;
         public static bool domaster = false;
 
+        /// <summary>Set once the Updater is running, which opens the app again.</summary>
+        public static bool UpdaterStarted;
+
         static HttpClient client = new HttpClient();
 
         static Update()
@@ -111,15 +114,21 @@ namespace MissionPlanner.Utilities
                 log.Info("Starting new process: " + process.StartInfo.FileName + " with " +
                          process.StartInfo.Arguments);
                 process.Start();
+                UpdaterStarted = true;
                 log.Info("Quitting existing process");
 
-                if (frmProgressReporter != null)
-                    frmProgressReporter.BeginInvoke((Action)delegate { Application.Exit(); });
-                else if (MainV2.instance != null && MainV2.instance.IsHandleCreated)
-                    MainV2.instance.BeginInvoke((Action) Application.Exit);
-                else
-                    Application.Exit();
+                QuitForUpdate(frmProgressReporter);
             }
+        }
+
+        static void QuitForUpdate(IProgressReporterDialogue frmProgressReporter)
+        {
+            if (frmProgressReporter != null)
+                frmProgressReporter.BeginInvoke((Action)delegate { Application.Exit(); });
+            else if (MainV2.instance != null && MainV2.instance.IsHandleCreated)
+                MainV2.instance.BeginInvoke((Action) Application.Exit);
+            else
+                Application.Exit();
         }
 
         /// <summary>
@@ -387,6 +396,29 @@ namespace MissionPlanner.Utilities
             if (Program.WindowsStoreApp)
             {
                 CustomMessageBox.Show(Strings.Not_available_when_used_as_a_windows_store_app);
+                return;
+            }
+
+            // the install folder is only for admins to write: run again as admin, which does the update
+            var mono = Type.GetType("Mono.Runtime") != null;
+            if (ElevatedUpdate.Needed(InstallWritable(), ElevatedUpdate.IsAdmin(), mono))
+            {
+                try
+                {
+                    var info = ElevatedUpdate.StartInfo(Application.ExecutablePath, dobeta,
+                        Process.GetCurrentProcess().Id);
+                    log.Info("Starting " + info.FileName + " with " + info.Arguments + " as admin");
+                    if (ElevatedUpdate.TryStart(info, Process.Start))
+                        QuitForUpdate(null);
+                    else
+                        log.Info("The admin prompt was declined, not updating");
+                }
+                catch (Exception ex)
+                {
+                    log.Error("Update Failed", ex);
+                    CustomMessageBox.Show("Update Failed " + ex.Message);
+                }
+
                 return;
             }
 
@@ -940,6 +972,19 @@ namespace MissionPlanner.Utilities
             CheckInstallWritable();
 
             updateCheckMain(progressReporterDialogue);
+        }
+
+        static bool InstallWritable()
+        {
+            try
+            {
+                CheckInstallWritable();
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         /// <summary>Throws if the install folder can't be written to, before anything is downloaded.</summary>

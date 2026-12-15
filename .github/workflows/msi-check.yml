@@ -1,0 +1,133 @@
+name: MSI check
+# Installs the MSI on clean runners and measures permissions, certificates and drivers.
+# Never publishes anything: no release, no tag.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'msi-check/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build MSI
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      MSI_NAME: DHHPlanner-Installer.msi
+      ZIP_NAME: DHHPlanner.zip
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          fetch-depth: 10
+
+      # Build, Cleanup and Create MSI are copied verbatim from main.yml so the test MSI matches a release MSI
+      - name: Build
+        shell: pwsh
+        run: |
+          $msbuildPath = Split-Path (& "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.Component.MSBuild -find MSBuild\Current\Bin\amd64\MSBuild.exe | Select-Object -First 1) -Parent
+          $env:PATH = $msbuildPath + ';' + $env:PATH
+          nuget locals all -clear
+          msbuild -v:m -restore -t:Build -p:Configuration=Release MissionPlanner.sln
+
+      - name: Cleanup
+        shell: pwsh
+        run: |
+          cd bin\Release\net461
+          gci plugins | ForEach-Object { if (Test-Path $_.Name -PathType Leaf) { Write-Host "Remove" $_.FullName ; Remove-Item $_.FullName } else { Write-Host $_.Name } }
+          copy version.txt ..\..\..\
+          7z a -tzip ..\..\..\${{ env.ZIP_NAME }} *
+          cd ..
+          .\md5sum.exe net461 > ..\..\checksums.txt
+
+      - name: Create MSI
+        shell: pwsh
+        run: |
+          cd Msi
+          if (Test-Path installer.wxs) { Remove-Item installer.wxs }
+          & ".\net472\wix.exe" "..\bin\Release\net461"
+          & "$env:WIX\bin\candle.exe" installer.wxs -ext WiXNetFxExtension -ext WixDifxAppExtension -ext WixUIExtension.dll -ext WixUtilExtension -ext WixIisExtension
+          & "$env:WIX\bin\light.exe" installer.wixobj "$env:WIX\bin\difxapp_x86.wixlib" -sval -o ${{ env.MSI_NAME }} -ext WiXNetFxExtension -ext WixDifxAppExtension -ext WixUIExtension.dll -ext WixUtilExtension -ext WixIisExtension
+          Move-Item ${{ env.MSI_NAME }} ..\${{ env.MSI_NAME }}
+
+      # Second build of the same installer.wxs: Product Id="*" gets a new ProductCode on every candle run,
+      # which the upgrade-again case needs (same MSI twice would be maintenance mode, not an upgrade)
+      - name: Create second MSI
+        shell: pwsh
+        run: |
+          cd Msi
+          & "$env:WIX\bin\candle.exe" installer.wxs -ext WiXNetFxExtension -ext WixDifxAppExtension -ext WixUIExtension.dll -ext WixUtilExtension -ext WixIisExtension
+          & "$env:WIX\bin\light.exe" installer.wixobj "$env:WIX\bin\difxapp_x86.wixlib" -sval -o DHHPlanner-Installer-2.msi -ext WiXNetFxExtension -ext WixDifxAppExtension -ext WixUIExtension.dll -ext WixUtilExtension -ext WixIisExtension
+          Move-Item DHHPlanner-Installer-2.msi ..\DHHPlanner-Installer-2.msi
+
+      # Common ancestor is the workspace root, so paths inside the artifact stay as listed here
+      - uses: actions/upload-artifact@v4
+        with:
+          name: msi-check-input
+          retention-days: 3
+          path: |
+            ${{ env.MSI_NAME }}
+            DHHPlanner-Installer-2.msi
+            ${{ env.ZIP_NAME }}
+            checksums.txt
+            bin/Release/net461
+            wix/Test-Msi.ps1
+
+  test:
+    name: Case ${{ matrix.case }}
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [fresh, baseline, upgrade, upgrade-again, upgrade-mp, uninstall, update]
+    env:
+      CASE: ${{ matrix.case }}
+      OLD_TAG: DHHPlanner-1.3.9845.16087
+
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: msi-check-input
+          path: input
+
+      - name: Download previous release MSI
+        if: ${{ matrix.case == 'baseline' || matrix.case == 'upgrade' || matrix.case == 'upgrade-mp' }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download $env:OLD_TAG --repo mrhim08/DHHPlanner --pattern DHHPlanner-Installer.msi --dir old
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run case
+        shell: powershell
+        run: |
+          $ws = $env:GITHUB_WORKSPACE
+          & "$ws\input\wix\Test-Msi.ps1" -Case $env:CASE `
+            -NewMsi "$ws\input\DHHPlanner-Installer.msi" `
+            -NewMsi2 "$ws\input\DHHPlanner-Installer-2.msi" `
+            -ZipFile "$ws\input\DHHPlanner.zip" `
+            -OldMsi "$ws\old\DHHPlanner-Installer.msi" `
+            -ChecksumsFile "$ws\input\checksums.txt" `
+            -Net461Dir "$ws\input\bin\Release\net461" `
+            -LogDir "$ws\msi-logs"
+          exit $LASTEXITCODE
+
+      - name: Upload msiexec logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: msi-logs-${{ matrix.case }}
+          path: msi-logs
+          if-no-files-found: warn
+          retention-days: 7

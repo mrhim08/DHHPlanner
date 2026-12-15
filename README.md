@@ -11,6 +11,12 @@ Windows only. Both downloads include an MSI installer (`DHHPlanner-Installer.msi
 
 The installed app checks these releases for updates. DHHPlanner keeps its settings in its own folders (`Documents\DHHPlanner`, `ProgramData\DHHPlanner`) and does not import settings from Mission Planner or TitanPlanner.
 
+### Upgrading from 1.3.9845 or earlier
+
+Run the new MSI once. An in-app update cannot lock the folder of these older installs, so only the installer does. Close DHHPlanner and any Explorer window first, then run `DHHPlanner-Installer.msi`. The installer asks for administrator permission and installs only in `Program Files (x86)\DHHPlanner`.
+
+Files left in the old folder are moved to `DHHPlanner old files <number>`, next to the install folder. If you had your own plugins, copy them back to `Program Files (x86)\DHHPlanner` (as administrator), then delete that folder. If setup says it could not move the old folder, close DHHPlanner and every Explorer window and run it again. Later updates, in-app or by MSI, leave the folder as it is.
+
 ## Main features
 
 - The DHH panel, a tab in the Flight Data screen: VTOL status, operator mode buttons, a preflight checklist that gates ARM, and a check of the vehicle's parameters against an aircraft profile's preset.

@@ -275,4 +275,22 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
   errors writing a `.new` fail at once. A range that stalls (nothing for 30 s) is asked for again in twice the
   pieces, one request each, so the same ask isn't repeated. Tested in `MissionPlannerTests/Utilities/UpdateDownloadTests.cs`.
   Upstream's `CheckMD5` path (`DownloadStream`, a `ProgressReporterDialogue`) is left for update locations that aren't a zip.
+  `Updater.exe` is built from `Updater/` with the planner (a project reference; upstream ships a signed binary from
+  `Updater/bin/Release`, which isn't in this repo). It runs as the user (`asInvoker`), asks for admin only where a
+  move is refused, and starts DHHPlanner through Explorer whenever it is running as admin, so DHHPlanner comes back
+  as the user. Upstream changes to that binary or its reference go to the source instead.
+  `Utilities/ElevatedUpdate`: when the install folder is not writable, the app runs itself again with `runas`
+  (`/update` or `/updatebeta` plus `--pid=<its pid>`, which the new process waits on) and quits; a declined prompt
+  leaves the update undone. The admin run logs to `MissionPlanner-update.log` in the install folder, and opens the app
+  through Explorer if it ends before the Updater starts. Tested in `MissionPlannerTests/Utilities/ElevatedUpdateTests.cs`.
+- **Installer permissions.** `wix/Program.cs` sets the install folder to the SDDL `D:PAI(A;OICI;GA;;;SY)(A;OICI;GA;;;BA)(A;OICI;GRGX;;;BU)`
+  (`PermissionEx`, so `InstallerVersion` is 500): SYSTEM and Administrators full, Users read and run, inherited down,
+  not inherited from the parent. The MSI has no folder page and fails when `INSTALLDIR` is not `[ProgramFilesFolder]DHHPlanner\`.
+  It adds no certificate and installs or removes no driver (`Drivers\` is only packaged). `MoveOldInstallDir`
+  (deferred, SYSTEM, after `RemoveExistingProducts`) renames a leftover install folder to `DHHPlanner old files <random>`
+  with `cmd /c ren`, so the new folder is created clean; a failed rename fails the install (message: Error 1722). It is
+  skipped when `FOLDERLOCKED` is set, read before the old product goes from `HKLM\Software\DHH RC Lab\DHHPlanner`
+  `FolderLocked=1`, which the component `FolderLockedMark` writes and an uninstall removes. `.github/workflows/msi-check.yml`
+  installs the MSI on clean runners and measures permissions, certificates and drivers; it runs on a push to `msi-check/**`
+  and by hand, and publishes nothing.
 - **Commits.** Messages carry no AI attribution trailers. Do not commit or push unless asked.

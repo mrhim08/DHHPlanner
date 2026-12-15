@@ -646,8 +646,6 @@ namespace MissionPlanner.Utilities
                 Directory.CreateDirectory(directory);
             }
 
-            var path = Path.Combine(directory, FileName);
-
             // get new path details
             var newdir = GetUserDataDirectory();
 
@@ -659,25 +657,52 @@ namespace MissionPlanner.Utilities
             var newpath = Path.Combine(newdir, FileName);
 
             // check if oldpath config exists
-            if (File.Exists(path))
+            BringOldConfig(directory, newdir, FileName);
+
+            return newpath;
+        }
+
+        /// <summary>
+        /// Brings the config (and the other xml files) of the old location, the install folder, to the user data
+        /// directory on the first run. The install folder may not be writable, so then they are copied, and it never
+        /// throws.
+        /// </summary>
+        public static void BringOldConfig(string directory, string newdir, string fileName)
+        {
+            try
             {
+                var path = Path.Combine(directory, fileName);
+                var newpath = Path.Combine(newdir, fileName);
+
                 // is new path exists already, then dont do anything
-                if (!File.Exists(newpath))
+                if (!File.Exists(path) || File.Exists(newpath))
+                    return;
+
+                try
                 {
                     // move to new path
                     File.Move(path, newpath);
+                }
+                catch
+                {
+                    // a folder only admins can write: keep the old one where it is
+                    if (!File.Exists(newpath))
+                        File.Copy(path, newpath);
+                }
 
-                    // copy other xmls as this will be first run
-                    var files = Directory.GetFiles(directory, "*.xml", SearchOption.TopDirectoryOnly);
-
-                    foreach (var file in files)
+                // copy other xmls as this will be first run
+                foreach (var file in Directory.GetFiles(directory, "*.xml", SearchOption.TopDirectoryOnly))
+                {
+                    try
                     {
-                        File.Copy(file, newdir + Path.GetFileName(file));
+                        var target = Path.Combine(newdir, Path.GetFileName(file));
+                        if (!File.Exists(target))
+                            File.Copy(file, target);
                     }
+                    catch { }
                 }
             }
-
-            return newpath;
+            catch { }
         }
 
         /// <summary>

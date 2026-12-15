@@ -91,7 +91,7 @@ namespace wix
 
             sw.WriteLine(@"        <Component Id=""InstallDirPermissions"" Guid=""{0BFE7414-2C01-4702-8437-8F20C5F4C476}"" KeyPath=""yes""> 
             <CreateFolder> 
-                <Permission User=""Everyone"" GenericAll=""yes"" /> 
+                <PermissionEx Sddl=""D:PAI(A;OICI;GA;;;SY)(A;OICI;GA;;;BA)(A;OICI;GRGX;;;BU)"" />
             </CreateFolder>
         </Component>");
 
@@ -188,12 +188,12 @@ namespace wix
             newid = "*";
 
             string data = @"<?xml version=""1.0"" encoding=""utf-8""?>
-<Wix xmlns=""http://schemas.microsoft.com/wix/2006/wi"" xmlns:netfx=""http://schemas.microsoft.com/wix/NetFxExtension"" xmlns:difx=""http://schemas.microsoft.com/wix/DifxAppExtension"" xmlns:iis='http://schemas.microsoft.com/wix/IIsExtension' >
+<Wix xmlns=""http://schemas.microsoft.com/wix/2006/wi"" xmlns:netfx=""http://schemas.microsoft.com/wix/NetFxExtension"" >
 
 
     <Product Id=""" + newid + @""" Name=""DHHPlanner"" Language=""1033"" Version=""" + version + @""" Manufacturer=""DHH RC Lab"" UpgradeCode=""{34FE0F3B-6280-41C0-99F9-4D88E2D6A84F}"">
 
-    <Package Description=""DHHPlanner Installer"" Comments=""DHHPlanner Installer"" Manufacturer=""DHH RC Lab"" InstallerVersion=""200"" Compressed=""yes"" />
+    <Package Description=""DHHPlanner Installer"" Comments=""DHHPlanner Installer"" Manufacturer=""DHH RC Lab"" InstallerVersion=""500"" Compressed=""yes"" />
 
     <Upgrade Id=""{34FE0F3B-6280-41C0-99F9-4D88E2D6A84F}"">
         <UpgradeVersion OnlyDetect=""yes"" Minimum=""" + version + @""" Property=""NEWERVERSIONDETECTED"" IncludeMinimum=""no"" />
@@ -232,24 +232,28 @@ namespace wix
         </Directory>
     </Directory>
 
-    <Binary Id=""signedcer""  SourceFile=""..\Drivers\signed.cer"" />
-  
-    <CustomAction  Id='Drivercleanup' Execute='deferred' 
-    Directory='Drivers'  ExeCommand='[Drivers]DriverCleanup.exe' Return='ignore' Impersonate='no'/>
+    <!-- The previous install's folder can keep its own ACEs and user-made files. Right after the old product is removed
+         (before CreateFolders) any leftover DHHPlanner folder is renamed aside, so the new one is made clean with the
+         SDDL. A rename follows no junction and deletes nothing; a failed one fails the install (see Error 1722).
+         Only the default folder is allowed, so no user-writable parent can be used to swap the folder in between.
+         FOLDERLOCKED is written by this product, so later upgrades leave admin-added files alone. -->
+    <Property Id='FOLDERLOCKED'>
+        <RegistrySearch Id='FolderLockedSearch' Root='HKLM' Key='Software\DHH RC Lab\DHHPlanner' Name='FolderLocked' Type='raw' />
+    </Property>
 
-    <CustomAction  Id='Install_signed_Driver86' Execute='deferred' 
-    Directory='Drivers'  ExeCommand='[Drivers]DPInstx86.exe' Return='ignore' Impersonate='no'/>
-    <CustomAction  Id='Install_signed_Driver64' Execute='deferred' 
-    Directory='Drivers'  ExeCommand='[Drivers]DPInstx64.exe' Return='ignore' Impersonate='no'/>
+    <SetProperty Action='SetDEFAULTINSTALLDIR' Id='DEFAULTINSTALLDIR' Value='[ProgramFilesFolder]DHHPlanner\' Sequence='execute' After='CostFinalize' />
+    <CustomAction Id='WrongInstallDir' Error='DHHPlanner can only be installed in [DEFAULTINSTALLDIR]. Run the installer again without choosing another folder.' />
 
-    <InstallExecuteSequence>  
-    <Custom Action=""Install_signed_Driver86""  After=""CreateShortcuts"">NOT 
-    Installed AND NOT VersionNT64</Custom>
-    <Custom Action=""Install_signed_Driver64""  After=""CreateShortcuts"">NOT 
-    Installed AND VersionNT64</Custom>
-    <Custom Action=""Drivercleanup""  After=""CreateShortcuts"">NOT Installed</Custom>
+    <CustomAction
+    Id='MoveOldInstallDir' Impersonate='no' Execute='deferred'
+    Directory='TARGETDIR'
+    ExeCommand='[SystemFolder]cmd.exe /c ""if exist ""[INSTALLDIR]."" ren ""[INSTALLDIR]."" ""DHHPlanner old files %RANDOM%""""'
+    Return='check' />
+
+    <InstallExecuteSequence>
+    <Custom Action='WrongInstallDir' After='SetDEFAULTINSTALLDIR'>NOT Installed AND INSTALLDIR ~&lt;&gt; DEFAULTINSTALLDIR</Custom>
+    <Custom Action='MoveOldInstallDir' After='RemoveExistingProducts'>NOT Installed AND NOT FOLDERLOCKED</Custom>
     </InstallExecuteSequence>
-
     <InstallExecuteSequence>
     <Custom Action='comReg' After='CreateShortcuts'>NOT REMOVE</Custom>
     <Custom Action='comUnreg' Before='RemoveFiles'>Installed</Custom> 
@@ -289,13 +293,17 @@ namespace wix
 
             <RemoveFolder Id=""dltApplicationProgramsFolder"" Directory=""ApplicationProgramsFolder"" On=""uninstall"" />
 
-            <iis:Certificate Id=""rootcert"" StoreLocation=""localMachine"" StoreName=""root"" Overwrite='yes' BinaryKey='signedcer' Request=""no"" Name='Michael Oborne' />
+        </Component>
+
+        <Component Id=""FolderLockedMark"" Guid=""*"">
+            <RegistryValue Root=""HKLM"" Key=""Software\DHH RC Lab\DHHPlanner"" Name=""FolderLocked"" Type=""integer"" Value=""1"" KeyPath=""yes"" />
         </Component>
     </DirectoryRef>
 
 
     <Feature Id=""Complete"" Title=""DHHPlanner"" Level=""1"">
         <ComponentRef Id=""InstallDirPermissions"" />
+        <ComponentRef Id=""FolderLockedMark"" />
 ";
             sw.WriteLine(data);
 
@@ -316,6 +324,10 @@ namespace wix
 
     <UI>
         <UIRef Id=""WixUI_InstallDir"" />
+        <!-- no folder page: it can only go in the default folder -->
+        <Publish Dialog=""LicenseAgreementDlg"" Control=""Next"" Event=""NewDialog"" Value=""VerifyReadyDlg"" Order=""5"">LicenseAccepted = ""1""</Publish>
+        <Publish Dialog=""VerifyReadyDlg"" Control=""Back"" Event=""NewDialog"" Value=""LicenseAgreementDlg"" Order=""5"">NOT Installed</Publish>
+        <Error Id=""1722"">Setup could not move the old DHHPlanner folder aside. Close DHHPlanner and any Explorer window, then run this installer again.</Error>
         <Publish Dialog=""ExitDialog"" 
             Control=""Finish"" 
             Event=""DoAction"" 
