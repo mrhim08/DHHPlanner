@@ -462,8 +462,8 @@ namespace MissionPlanner.Utilities
 
                 var directory = Settings.GetRunningDirectory();
                 // the dlls and exes as they are, for those the release doesn't have to be removed after
-                var dlls = Directory.GetFiles(directory, "*.dll", SearchOption.AllDirectories);
-                var exes = Directory.GetFiles(directory, "*.exe", SearchOption.AllDirectories);
+                var dlls = FilesUnder(directory, "*.dll");
+                var exes = FilesUnder(directory, "*.exe");
 
                 var download = new UpdateDownload(md5url, zipurl, directory);
                 var owner = MainV2.instance != null && MainV2.instance.IsHandleCreated && MainV2.instance.Visible
@@ -508,8 +508,8 @@ namespace MissionPlanner.Utilities
                     frmProgressReporter.UpdateProgressAndStatus(-1, "Hashing Files");
 
                 // cleanup dll's with the same exe name
-                var dlls = Directory.GetFiles(Settings.GetRunningDirectory(), "*.dll", SearchOption.AllDirectories);
-                var exes = Directory.GetFiles(Settings.GetRunningDirectory(), "*.exe", SearchOption.AllDirectories);
+                var dlls = FilesUnder(Settings.GetRunningDirectory(), "*.dll");
+                var exes = FilesUnder(Settings.GetRunningDirectory(), "*.exe");
                 List<string> files = new List<string>();
 
                 // hash everything
@@ -690,6 +690,24 @@ namespace MissionPlanner.Utilities
 
                 RemoveUnlisted(files, dlls, exes);
             }
+        }
+
+        /// <summary>
+        /// The files below the directory that match, as Directory.GetFiles with AllDirectories gives them, but
+        /// not those in a folder that is a junction or symbolic link (<see cref="FolderLinks"/>), which can lead out
+        /// of the install folder.
+        /// </summary>
+        internal static string[] FilesUnder(string directory, string pattern)
+        {
+            var found = new List<string>();
+            found.AddRange(Directory.GetFiles(directory, pattern, SearchOption.TopDirectoryOnly));
+            foreach (var sub in Directory.GetDirectories(directory))
+            {
+                if (!FolderLinks.IsLink(sub))
+                    found.AddRange(FilesUnder(sub, pattern));
+            }
+
+            return found.ToArray();
         }
 
         /// <summary>Deletes the dlls and exes the release doesn't list.</summary>

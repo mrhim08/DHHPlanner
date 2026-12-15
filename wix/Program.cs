@@ -61,8 +61,6 @@ namespace wix
         [STAThread]
         static void Main(string[] args)
         {
-            Drivers.process();
-
             string path = ResolveBasePath(args.Length > 0 ? args[0] : null);
             if (string.IsNullOrEmpty(path))
             {
@@ -235,6 +233,8 @@ namespace wix
     <!-- The previous install's folder can keep its own ACEs and user-made files. Right after the old product is removed
          (before CreateFolders) any leftover DHHPlanner folder is renamed aside, so the new one is made clean with the
          SDDL. A rename follows no junction and deletes nothing; a failed one fails the install (see Error 1722).
+         The folder gets the fixed name DHHPlanner old files (an earlier one is renamed first), so the rollback action
+         can put it back if the install fails later, once the new folder is gone and before the old product comes back.
          Only the default folder is allowed, so no user-writable parent can be used to swap the folder in between.
          FOLDERLOCKED is written by this product, so later upgrades leave admin-added files alone. -->
     <Property Id='FOLDERLOCKED'>
@@ -247,12 +247,19 @@ namespace wix
     <CustomAction
     Id='MoveOldInstallDir' Impersonate='no' Execute='deferred'
     Directory='TARGETDIR'
-    ExeCommand='[SystemFolder]cmd.exe /c ""if exist ""[INSTALLDIR]."" ren ""[INSTALLDIR]."" ""DHHPlanner old files %RANDOM%""""'
+    ExeCommand='[SystemFolder]cmd.exe /d /c ""(if exist ""[INSTALLDIR]..\DHHPlanner old files"" ren ""[INSTALLDIR]..\DHHPlanner old files"" ""DHHPlanner old files %RANDOM%"") &amp;&amp; (if exist ""[INSTALLDIR]."" ren ""[INSTALLDIR]."" ""DHHPlanner old files"")""'
     Return='check' />
+
+    <CustomAction
+    Id='RestoreOldInstallDir' Impersonate='no' Execute='rollback'
+    Directory='TARGETDIR'
+    ExeCommand='[SystemFolder]cmd.exe /d /c ""if not exist ""[INSTALLDIR]."" if exist ""[INSTALLDIR]..\DHHPlanner old files"" ren ""[INSTALLDIR]..\DHHPlanner old files"" ""DHHPlanner""""'
+    Return='ignore' />
 
     <InstallExecuteSequence>
     <Custom Action='WrongInstallDir' After='SetDEFAULTINSTALLDIR'>NOT Installed AND INSTALLDIR ~&lt;&gt; DEFAULTINSTALLDIR</Custom>
-    <Custom Action='MoveOldInstallDir' After='RemoveExistingProducts'>NOT Installed AND NOT FOLDERLOCKED</Custom>
+    <Custom Action='RestoreOldInstallDir' After='RemoveExistingProducts'>NOT Installed AND NOT FOLDERLOCKED</Custom>
+    <Custom Action='MoveOldInstallDir' After='RestoreOldInstallDir'>NOT Installed AND NOT FOLDERLOCKED</Custom>
     </InstallExecuteSequence>
     <InstallExecuteSequence>
     <Custom Action='comReg' After='CreateShortcuts'>NOT REMOVE</Custom>

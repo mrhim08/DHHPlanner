@@ -54,8 +54,11 @@ jobs:
           cd Msi
           if (Test-Path installer.wxs) { Remove-Item installer.wxs }
           & ".\net472\wix.exe" "..\bin\Release\net461"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$env:WIX\bin\candle.exe" installer.wxs -ext WiXNetFxExtension -ext WixDifxAppExtension -ext WixUIExtension.dll -ext WixUtilExtension -ext WixIisExtension
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$env:WIX\bin\light.exe" installer.wixobj "$env:WIX\bin\difxapp_x86.wixlib" -sval -o ${{ env.MSI_NAME }} -ext WiXNetFxExtension -ext WixDifxAppExtension -ext WixUIExtension.dll -ext WixUtilExtension -ext WixIisExtension
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Move-Item ${{ env.MSI_NAME }} ..\${{ env.MSI_NAME }}
 
       # Second build of the same installer.wxs: Product Id="*" gets a new ProductCode on every candle run,
@@ -65,8 +68,27 @@ jobs:
         run: |
           cd Msi
           & "$env:WIX\bin\candle.exe" installer.wxs -ext WiXNetFxExtension -ext WixDifxAppExtension -ext WixUIExtension.dll -ext WixUtilExtension -ext WixIisExtension
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$env:WIX\bin\light.exe" installer.wixobj "$env:WIX\bin\difxapp_x86.wixlib" -sval -o DHHPlanner-Installer-2.msi -ext WiXNetFxExtension -ext WixDifxAppExtension -ext WixUIExtension.dll -ext WixUtilExtension -ext WixIisExtension
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Move-Item DHHPlanner-Installer-2.msi ..\DHHPlanner-Installer-2.msi
+
+      # Third MSI, from a copy of installer.wxs only: a deferred custom action that always fails runs just before
+      # InstallFinalize, i.e. after the folder was moved and the files copied, so the upgrade-fail case sees a rollback
+      - name: Create failing MSI
+        shell: pwsh
+        run: |
+          cd Msi
+          $wxs = [System.IO.File]::ReadAllText("$PWD\installer.wxs")
+          if (-not $wxs.Contains('</Product>')) { throw 'no </Product> in installer.wxs' }
+          $inject = '<CustomAction Id="ForceFail" Directory="TARGETDIR" ExeCommand="[SystemFolder]cmd.exe /c exit 1" Execute="deferred" Impersonate="no" Return="check" />' +
+            '<InstallExecuteSequence><Custom Action="ForceFail" Before="InstallFinalize">NOT Installed</Custom></InstallExecuteSequence>'
+          [System.IO.File]::WriteAllText("$PWD\installer-fail.wxs", $wxs.Replace('</Product>', $inject + '</Product>'))
+          & "$env:WIX\bin\candle.exe" installer-fail.wxs -ext WiXNetFxExtension -ext WixDifxAppExtension -ext WixUIExtension.dll -ext WixUtilExtension -ext WixIisExtension
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:WIX\bin\light.exe" installer-fail.wixobj "$env:WIX\bin\difxapp_x86.wixlib" -sval -o DHHPlanner-Installer-fail.msi -ext WiXNetFxExtension -ext WixDifxAppExtension -ext WixUIExtension.dll -ext WixUtilExtension -ext WixIisExtension
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Move-Item DHHPlanner-Installer-fail.msi ..\DHHPlanner-Installer-fail.msi
 
       # Common ancestor is the workspace root, so paths inside the artifact stay as listed here
       - uses: actions/upload-artifact@v4
@@ -76,6 +98,7 @@ jobs:
           path: |
             ${{ env.MSI_NAME }}
             DHHPlanner-Installer-2.msi
+            DHHPlanner-Installer-fail.msi
             ${{ env.ZIP_NAME }}
             checksums.txt
             bin/Release/net461
@@ -89,7 +112,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [fresh, baseline, upgrade, upgrade-again, upgrade-mp, uninstall, update]
+        case: [fresh, baseline, upgrade, upgrade-again, upgrade-mp, uninstall, update, upgrade-fail]
     env:
       CASE: ${{ matrix.case }}
       OLD_TAG: DHHPlanner-1.3.9845.16087
@@ -101,7 +124,7 @@ jobs:
           path: input
 
       - name: Download previous release MSI
-        if: ${{ matrix.case == 'baseline' || matrix.case == 'upgrade' || matrix.case == 'upgrade-mp' }}
+        if: ${{ matrix.case == 'baseline' || matrix.case == 'upgrade' || matrix.case == 'upgrade-mp' || matrix.case == 'upgrade-fail' }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -116,6 +139,7 @@ jobs:
           & "$ws\input\wix\Test-Msi.ps1" -Case $env:CASE `
             -NewMsi "$ws\input\DHHPlanner-Installer.msi" `
             -NewMsi2 "$ws\input\DHHPlanner-Installer-2.msi" `
+            -FailMsi "$ws\input\DHHPlanner-Installer-fail.msi" `
             -ZipFile "$ws\input\DHHPlanner.zip" `
             -OldMsi "$ws\old\DHHPlanner-Installer.msi" `
             -ChecksumsFile "$ws\input\checksums.txt" `

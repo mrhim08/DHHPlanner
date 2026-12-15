@@ -891,5 +891,61 @@ namespace MissionPlanner.Utilities.Tests
             public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
             public override void SetLength(long value) => throw new NotSupportedException();
         }
+
+        // ---- PathIn: a file named by the checksums stays inside the install folder ----
+
+        private static readonly string InstallDir = Path.Combine(Path.GetTempPath(), "DHHPathIn", "DHHPlanner");
+
+        [TestMethod]
+        public void ThePathOfAFileIsInTheFolder()
+        {
+            Assert.AreEqual(Path.Combine(InstallDir, "a.dll"), UpdateDownload.PathIn(InstallDir, "a.dll"));
+        }
+
+        [TestMethod]
+        public void ThePathOfAFileInASubfolderIsInTheFolderWithEitherSlash()
+        {
+            var expected = Path.Combine(InstallDir, "plugins", "a.dll");
+
+            Assert.AreEqual(expected, UpdateDownload.PathIn(InstallDir, "plugins/a.dll"));
+            Assert.AreEqual(expected, UpdateDownload.PathIn(InstallDir, @"plugins\a.dll"));
+        }
+
+        [TestMethod]
+        public void ASlashAtTheStartIsDroppedAsTheZipMatchDoesAndTheFileIsInTheFolder()
+        {
+            // NameKey drops leading slashes, and ParseChecksums gives "/x.dll" for "net461//x.dll"
+            Assert.AreEqual(Path.Combine(InstallDir, "x.dll"), UpdateDownload.PathIn(InstallDir, "/x.dll"));
+        }
+
+        [TestMethod]
+        public void ADriveLetterPathIsRefused()
+        {
+            AssertRefused("C:/x.dll");
+            AssertRefused(@"C:\x.dll");
+            AssertRefused("C:x.dll");
+        }
+
+        [TestMethod]
+        public void AParentFolderPathIsRefused()
+        {
+            AssertRefused("../x.dll");
+            AssertRefused(@"..\x.dll");
+            AssertRefused("plugins/../../x.dll");
+        }
+
+        [TestMethod]
+        public void ASiblingFolderWithTheSamePrefixIsRefused()
+        {
+            AssertRefused(@"..\DHHPlanner2\x.dll");
+            AssertRefused("../DHHPlanner2/x.dll");
+        }
+
+        private static void AssertRefused(string file)
+        {
+            var ex = Assert.ThrowsException<InvalidDataException>(() => UpdateDownload.PathIn(InstallDir, file),
+                file);
+            Assert.IsFalse(string.IsNullOrEmpty(ex.Message));
+        }
     }
 }

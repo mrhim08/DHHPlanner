@@ -283,7 +283,11 @@ namespace Updater
             }
 
             foreach (string subdir in Directory.GetDirectories(directory))
-                all_done = all_done && UpdateFiles(subdir);
+            {
+                // not a junction or symbolic link, which can lead out of the install folder
+                if (!MissionPlanner.Utilities.FolderLinks.IsLink(subdir))
+                    all_done = all_done && UpdateFiles(subdir);
+            }
 
             return all_done;
             //P.StartInfo.RedirectStandardOutput = true;

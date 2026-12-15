@@ -286,9 +286,12 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
 - **Installer permissions.** `wix/Program.cs` sets the install folder to the SDDL `D:PAI(A;OICI;GA;;;SY)(A;OICI;GA;;;BA)(A;OICI;GRGX;;;BU)`
   (`PermissionEx`, so `InstallerVersion` is 500): SYSTEM and Administrators full, Users read and run, inherited down,
   not inherited from the parent. The MSI has no folder page and fails when `INSTALLDIR` is not `[ProgramFilesFolder]DHHPlanner\`.
-  It adds no certificate and installs or removes no driver (`Drivers\` is only packaged). `MoveOldInstallDir`
-  (deferred, SYSTEM, after `RemoveExistingProducts`) renames a leftover install folder to `DHHPlanner old files <random>`
-  with `cmd /c ren`, so the new folder is created clean; a failed rename fails the install (message: Error 1722). It is
+  It adds no certificate and installs or removes no driver (`Drivers\` is only packaged). `MoveOldInstallDir` (deferred, SYSTEM, after `RemoveExistingProducts`) renames an earlier
+  `DHHPlanner old files` to `DHHPlanner old files <random>`, then a leftover install folder to `DHHPlanner old files`,
+  with `cmd /d /c ren`, so the new folder is created clean; a failed rename fails the install (message: Error 1722).
+  The rollback action `RestoreOldInstallDir`, scheduled just before it, runs after the new files and folder are undone
+  and before the old product is put back: it renames `DHHPlanner old files` back only when the install folder is absent
+  (a new folder that could not be removed leaves the files in `old files`). Both are
   skipped when `FOLDERLOCKED` is set, read before the old product goes from `HKLM\Software\DHH RC Lab\DHHPlanner`
   `FolderLocked=1`, which the component `FolderLockedMark` writes and an uninstall removes. `.github/workflows/msi-check.yml`
   installs the MSI on clean runners and measures permissions, certificates and drivers; it runs on a push to `msi-check/**`

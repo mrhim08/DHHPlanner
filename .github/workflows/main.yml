@@ -60,8 +60,11 @@ jobs:
           cd Msi
           if (Test-Path installer.wxs) { Remove-Item installer.wxs }
           & ".\net472\wix.exe" "..\bin\Release\net461"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$env:WIX\bin\candle.exe" installer.wxs -ext WiXNetFxExtension -ext WixDifxAppExtension -ext WixUIExtension.dll -ext WixUtilExtension -ext WixIisExtension
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$env:WIX\bin\light.exe" installer.wixobj "$env:WIX\bin\difxapp_x86.wixlib" -sval -o ${{ env.MSI_NAME }} -ext WiXNetFxExtension -ext WixDifxAppExtension -ext WixUIExtension.dll -ext WixUtilExtension -ext WixIisExtension
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Move-Item ${{ env.MSI_NAME }} ..\${{ env.MSI_NAME }}
 
       - uses: actions/upload-artifact@v4

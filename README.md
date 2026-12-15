@@ -11,11 +11,13 @@ Windows only. Both downloads include an MSI installer (`DHHPlanner-Installer.msi
 
 The installed app checks these releases for updates. DHHPlanner keeps its settings in its own folders (`Documents\DHHPlanner`, `ProgramData\DHHPlanner`) and does not import settings from Mission Planner or TitanPlanner.
 
-### Upgrading from 1.3.9845 or earlier
+### Upgrading from an install made before the folder was locked (release 1.3.9845.16087 or earlier)
 
 Run the new MSI once. An in-app update cannot lock the folder of these older installs, so only the installer does. Close DHHPlanner and any Explorer window first, then run `DHHPlanner-Installer.msi`. The installer asks for administrator permission and installs only in `Program Files (x86)\DHHPlanner`.
 
-Files left in the old folder are moved to `DHHPlanner old files <number>`, next to the install folder. If you had your own plugins, copy them back to `Program Files (x86)\DHHPlanner` (as administrator), then delete that folder. If setup says it could not move the old folder, close DHHPlanner and every Explorer window and run it again. Later updates, in-app or by MSI, leave the folder as it is.
+The old install folder is moved to `DHHPlanner old files`, next to the new one (an earlier folder of that name becomes `DHHPlanner old files <number>`). If you had your own plugins, copy them back to `Program Files (x86)\DHHPlanner` (as administrator), then delete the old folder. If setup says it could not move the old folder, close DHHPlanner and every Explorer window and run it again.
+
+After that, an update from inside DHHPlanner deletes every `.dll` and `.exe` the release does not list, in every subfolder, including plugins you added; copy them back after each in-app update. Updating by MSI keeps them.
 
 ## Main features
 

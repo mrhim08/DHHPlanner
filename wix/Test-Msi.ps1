@@ -13,8 +13,9 @@
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('fresh', 'baseline', 'upgrade', 'upgrade-again', 'upgrade-mp', 'uninstall', 'update')][string]$Case,
+    [Parameter(Mandatory)][ValidateSet('fresh', 'baseline', 'upgrade', 'upgrade-again', 'upgrade-mp', 'uninstall', 'update', 'upgrade-fail')][string]$Case,
     [string]$NewMsi,
+    [string]$FailMsi,            # new MSI with a custom action that always fails (upgrade-fail case)
     [string]$ZipFile,            # DHHPlanner.zip of the same build (update case)
     [string]$NewMsi2,            # second build of the same wix output, different ProductCode
     [string]$OldMsi,
@@ -262,7 +263,7 @@ function Get-MsiVersion {
 }
 
 function Invoke-Msi {
-    param([ValidateSet('i', 'x')][string]$Mode, [string]$Msi, [string]$LogName, [switch]$Old, [int]$TimeoutSec = 600)
+    param([ValidateSet('i', 'x')][string]$Mode, [string]$Msi, [string]$LogName, [switch]$Old, [int]$TimeoutSec = 600, [int]$Expect = -1)
     New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
     $log = Join-Path $LogDir $LogName
     $p = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -PassThru -NoNewWindow `
@@ -293,6 +294,18 @@ function Invoke-Msi {
         }
     }
     $code = $p.ExitCode
+    if ($Expect -ge 0) {
+        # a failure is the point of this run: the exit code must be exactly the expected one
+        $st = if ($code -eq $Expect) { 'PASS' } else { 'FAIL' }
+        Write-Result $st "msiexec /$Mode $(Split-Path $Msi -Leaf) exit $code (expected $Expect)"
+        if (Test-Path -LiteralPath $log) {
+            Write-Host '--- msiexec log: failing and rollback lines ---'
+            Select-String -LiteralPath $log -Pattern 'Return value 3|ForceFail|[Rr]ollback|1603|Action ended.*value 3' | Select-Object -First 25 |
+                ForEach-Object { Write-Host $_.Line.Trim() }
+            Write-Host '--- end ---'
+        }
+        return $code
+    }
     if ($code -eq 0 -or $code -eq 3010) { Write-Result PASS "msiexec /$Mode $(Split-Path $Msi -Leaf) exit $code" }
     else {
         Write-Result FAIL "msiexec /$Mode $(Split-Path $Msi -Leaf) exit $code"
@@ -377,6 +390,26 @@ function Get-LandmarkState {
 $SeedItems = @('Plugins\x.dll.old', 'leftover.dll', 'userdir\inner.txt', 'landmark-link', 'version.dll',
     'evil.dll.new', 'Plugins\plugins-link', 'protected.dll')
 
+# Product codes of the DHHPlanner entries in Uninstall (HKLM and WOW6432Node)
+function Get-ArpKeys {
+    foreach ($root in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall') {
+        foreach ($k in @(Get-ChildItem $root -ErrorAction SilentlyContinue)) {
+            if ((Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction SilentlyContinue).DisplayName -eq 'DHHPlanner') { $k.PSChildName }
+        }
+    }
+}
+
+# relative path -> 'dir', 'link' or the file length, for the whole install tree (reparse points not followed)
+function Get-InstallSnapshot {
+    $h = @{}
+    foreach ($e in (Get-TreeEntries $InstallDir)) {
+        $rel = $e.Path.Substring($InstallDir.Length).TrimStart('\')
+        $h[$rel] = if ($e.Reparse) { 'link' } elseif ($e.IsDir) { 'dir' } else { [string](Get-Item -LiteralPath $e.Path -Force).Length }
+    }
+    return $h
+}
+
+# "DHHPlanner old files" with or without a number after it
 function Get-OldFilesDirs {
     @(Get-ChildItem -LiteralPath (Split-Path $InstallDir -Parent) -Directory -Force -Filter 'DHHPlanner old files*' -ErrorAction SilentlyContinue)
 }
@@ -861,6 +894,81 @@ function Invoke-Case {
             Test-InstallAcl
             Test-Updater
         }
+        'upgrade-fail' {
+            # old MSI, user files, a file as the in-app update adds; then an upgrade that fails after the copy
+            Write-Result INFO "MSI versions: old $(Get-MsiVersion $OldMsi), failing $(Get-MsiVersion $FailMsi)"
+            Invoke-Msi i $OldMsi 'fail-old-install.log' -Old | Out-Null
+            New-Item -ItemType Directory -Force -Path $LandmarkDir | Out-Null
+            Set-Content -LiteralPath (Join-Path $LandmarkDir 'keep.txt') -Value 'landmark'
+            $landBefore = Get-LandmarkState
+            New-TestUser
+            $res = Invoke-AsTestUser $UserSeed ("-Install `"$InstallDir`" -Landmark `"$LandmarkDir`"")
+            foreach ($l in $res) { Write-Result INFO "seed by plain user: $l" }
+            $added = 'Plugins\added-by-update.dll'
+            Set-Content -LiteralPath (Join-Path $InstallDir $added) -Value 'as added by an in-app update'
+            $keep = @($SeedItems) + $added
+            $snap = Get-InstallSnapshot
+            $oldKeys = @(Get-ArpKeys)
+            $oldCode = Get-MsiVersion $OldMsi 'ProductCode'
+            Write-Result INFO "before: $($snap.Count) entries in the install dir; Uninstall entries: $($oldKeys -join ', ')"
+
+            Invoke-Msi i $FailMsi 'fail-upgrade.log' -Expect 1603 | Out-Null
+
+            # 1603 alone also fits an unrelated error, where nothing was moved and "restored" is trivially true.
+            # The deferred script runs in order and stops at the first failing action, so ForceFail failing means
+            # every action before it (the move) ran without error; the restore must then run after it.
+            # Line forms taken from real logs: "Executing op: CustomActionSchedule(Action=X,...", "CustomAction X
+            # returned actual error code N"; the rollback form (CustomActionRollback) is as 08 gave it, not yet seen.
+            $mlog = Get-Content -LiteralPath (Join-Path $LogDir 'fail-upgrade.log')
+            function Find-Line([string]$Pattern, [int]$After = 0) {
+                for ($i = $After; $i -lt $mlog.Count; $i++) { if ($mlog[$i] -match $Pattern) { return $i } }
+                return -1
+            }
+            $ff = Find-Line 'CustomAction ForceFail returned actual error code 1\b'
+            $mv = Find-Line 'Executing op: CustomAction\w*\(Action=MoveOldInstallDir,'
+            $errs = @($mlog | Select-String -Pattern 'CustomAction (\w+) returned actual error code (-?\d+)' |
+                    Where-Object { $_.Matches[0].Groups[1].Value -ne 'ForceFail' -and $_.Line -notmatch 'translated to success' })
+            if ($ff -ge 0) { Write-Result PASS 'log: ForceFail ran and returned error code 1' }
+            else { Write-Result FAIL 'log: no "CustomAction ForceFail returned actual error code 1": the failure did not come from ForceFail' }
+            if ($mv -ge 0 -and $ff -gt $mv) { Write-Result PASS 'log: MoveOldInstallDir was scheduled before ForceFail, which ran, so the move ran first' }
+            else { Write-Result FAIL "log: MoveOldInstallDir not found before ForceFail (move line $mv, ForceFail line $ff): no move happened" }
+            foreach ($x in $errs) { Write-Result FAIL "log: another custom action failed: $($x.Line.Trim())" }
+            $rb = if ($ff -ge 0) { Find-Line 'Executing op: CustomAction\w*\(Action=RestoreOldInstallDir,' $ff } else { -1 }
+            if ($rb -ge 0) { Write-Result PASS 'log: RestoreOldInstallDir ran after ForceFail failed (rollback)' }
+            else { Write-Result FAIL 'log: no RestoreOldInstallDir executed after ForceFail: the rollback did not run' }
+            if ($rb -ge 0 -and (Find-Line 'CustomAction RestoreOldInstallDir returned actual error code' $rb) -ge 0) { Write-Result FAIL 'log: RestoreOldInstallDir returned an error' }
+            Write-Host '--- log evidence (MoveOldInstallDir / RestoreOldInstallDir / ForceFail) ---'
+            $mlog | Select-String -Pattern 'MoveOldInstallDir|RestoreOldInstallDir|ForceFail' | Select-Object -First 20 |
+                ForEach-Object { $s = $_.Line.Trim(); Write-Host ("{0}: {1}" -f $_.LineNumber, $s.Substring(0, [Math]::Min(220, $s.Length))) }
+            Write-Host '--- end ---'
+
+            $after = Get-InstallSnapshot
+            $missing = @($snap.Keys | Where-Object { -not $after.ContainsKey($_) } | Sort-Object)
+            $extra = @($after.Keys | Where-Object { -not $snap.ContainsKey($_) } | Sort-Object)
+            $changed = @($snap.Keys | Where-Object { $after.ContainsKey($_) -and $after[$_] -ne $snap[$_] } | Sort-Object)
+            if ($missing.Count -eq 0 -and $extra.Count -eq 0 -and $changed.Count -eq 0) { Write-Result PASS "install dir back as before: $($after.Count) entries, same names and sizes" }
+            foreach ($m in ($missing | Select-Object -First 20)) { Write-Result FAIL "missing after the failed upgrade: $m" }
+            foreach ($m in ($extra | Select-Object -First 20)) { Write-Result FAIL "extra after the failed upgrade: $m" }
+            foreach ($m in ($changed | Select-Object -First 20)) { Write-Result FAIL "size changed after the failed upgrade: $m ($($snap[$m]) -> $($after[$m]))" }
+            if ($missing.Count + $extra.Count + $changed.Count -gt 60) { Write-Result INFO "differences: $($missing.Count) missing, $($extra.Count) extra, $($changed.Count) changed (60 shown at most)" }
+            foreach ($rel in $keep) {
+                if (Test-Path -LiteralPath (Join-Path $InstallDir $rel)) { Write-Result PASS "user file kept: $rel" }
+                else { Write-Result FAIL "user file LOST: $rel" }
+            }
+            if (Test-Path -LiteralPath (Join-Path $InstallDir 'MissionPlanner.exe')) { Write-Result PASS 'MissionPlanner.exe exists' }
+            else { Write-Result FAIL 'MissionPlanner.exe missing' }
+            $keys = @(Get-ArpKeys)
+            if ($keys.Count -eq 1 -and $keys[0] -eq $oldCode) { Write-Result PASS "one Uninstall entry, the old product $oldCode" }
+            else { Write-Result FAIL "Uninstall entries after the failed upgrade: [$($keys -join ', ')], expected only the old product $oldCode" }
+            $od = Get-OldFilesDirs
+            if ($od.Count -eq 0) { Write-Result PASS 'no "DHHPlanner old files" folder left' }
+            else { Write-Result FAIL ('old-files folder left: ' + (($od | ForEach-Object { $_.Name }) -join ', ')) }
+            $siblings = @(Get-ChildItem -LiteralPath (Split-Path $InstallDir -Parent) -Force -Filter 'DHHPlanner*' -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+            Write-Result INFO "DHHPlanner* next to the install dir: $($siblings -join ', ')"
+            $landAfter = Get-LandmarkState
+            if (($landBefore -join "`n") -ceq ($landAfter -join "`n")) { Write-Result PASS 'landmark folder outside the junctions unchanged' }
+            else { Write-Result FAIL 'landmark folder changed' }
+        }
         'update' {
             # runs the admin half of the in-app update against a local server; the runner is admin and has no UAC
             Invoke-Msi i $NewMsi 'update-install.log' | Out-Null
@@ -896,7 +1004,8 @@ if ($Case -eq 'update') {
     }
 }
 if ($Case -eq 'upgrade-again' -and -not (Test-Path -LiteralPath $NewMsi2)) { Write-Host "FAIL -NewMsi2 missing: '$NewMsi2'"; exit 2 }
-$needOld = $Case -in 'baseline', 'upgrade', 'upgrade-mp'
+$needOld = $Case -in 'baseline', 'upgrade', 'upgrade-mp', 'upgrade-fail'
+if ($Case -eq 'upgrade-fail' -and -not (Test-Path -LiteralPath $FailMsi)) { Write-Host "FAIL -FailMsi missing: '$FailMsi'"; exit 2 }
 if ($needNew -and -not (Test-Path -LiteralPath $NewMsi)) { Write-Host "FAIL -NewMsi missing: '$NewMsi'"; exit 2 }
 if ($needOld -and -not (Test-Path -LiteralPath $OldMsi)) { Write-Host "FAIL -OldMsi missing: '$OldMsi'"; exit 2 }
 if ($Case -eq 'upgrade-mp' -and -not (Test-Path -LiteralPath (Join-Path $Net461Dir 'Drivers\signed.cer'))) { Write-Host 'FAIL -Net461Dir\Drivers\signed.cer missing'; exit 2 }

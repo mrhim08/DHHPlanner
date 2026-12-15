@@ -229,7 +229,7 @@ namespace MissionPlanner.Controls
             var waiting = (_download as UpdateDownload)?.Status;
             if (waiting != null && !failed && !canceling)
                 line = waiting;
-            Draw(g, line,_bodyFont, failed ? Bad : Dim, new Rectangle(Pad, 42, width, 18));
+            Draw(g, line, _bodyFont, failed ? Bad : Dim, new Rectangle(Pad, 42, width, 18));
 
             Bar(g, new Rectangle(Pad, 68, width, 6), state == FileSetDownload.Stage.Checking ? -1 : percent,
                 failed ? Bad : Accent);

@@ -1198,7 +1198,6 @@
     <Compile Remove="Updater\Program.cs" />
     <Compile Remove="Updater\Properties\AssemblyInfo.cs" />
     <Compile Remove="Updater\Properties\Resources.Designer.cs" />
-    <Compile Remove="wix\Drivers.cs" />
     <Compile Remove="wix\**\*.*" />
     <Compile Remove="wix\obj\Debug\.NETFramework,Version=v4.7.2.AssemblyAttributes.cs" />
     <Compile Remove="wix\obj\Debug\TemporaryGeneratedFile_036C0B5B-1481-4323-8D20-8F5ADCB23D92.cs" />

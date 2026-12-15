@@ -355,7 +355,31 @@ namespace MissionPlanner.Utilities
 
         private string PathOf(string file)
         {
-            return Path.Combine(_directory, file.Replace('/', Path.DirectorySeparatorChar));
+            return PathIn(_directory, file);
+        }
+
+        /// <summary>
+        /// The path of a file the checksums name, which has to be inside the directory: a leading slash is dropped
+        /// as the zip match does, and a drive, a "..", or anything else that leads out is refused. The full path is
+        /// returned, so that what was checked is what is written (not "C:x" made again from the current folder).
+        /// </summary>
+        public static string PathIn(string directory, string file)
+        {
+            var path = Path.Combine(directory, NameKey(file).Replace('/', Path.DirectorySeparatorChar));
+            try
+            {
+                var root = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar,
+                    Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                var full = Path.GetFullPath(path);
+                if (full.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+                    return full;
+            }
+            catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException ||
+                                       ex is PathTooLongException)
+            {
+            }
+
+            throw new InvalidDataException("the update names a file outside the install folder: " + file);
         }
 
         /// <summary>A path in the zip or the checksums as one key: '/' between folders, none in front.</summary>
