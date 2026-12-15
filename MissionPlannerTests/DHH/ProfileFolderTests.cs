@@ -1,4 +1,9 @@
 using System;
+using System.Collections;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text;
 using DHH.Planner;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -124,16 +129,70 @@ namespace MissionPlannerTests.DHH
         {
             foreach (var fw in new string[] { null, "", "  " })
             {
-                var reason = ProfileFolder.SkipReason(fw);
+                var reason = ProfileFolder.SkipReason(fw, 1);
                 Assert.IsFalse(string.IsNullOrEmpty(reason));
                 StringAssert.Contains(reason, "match.firmware");
             }
         }
 
         [TestMethod]
-        public void SkipReason_FirmwarePresent_ReturnsNull()
+        public void SkipReason_NoFirmwareAndNoParams_FirmwareReasonComesFirst()
         {
-            Assert.IsNull(ProfileFolder.SkipReason("ArduPlane"));
+            var reason = ProfileFolder.SkipReason(null, 0);
+            StringAssert.Contains(reason, "match.firmware");
+            Assert.AreEqual(-1, reason.IndexOf("match.requireParams", StringComparison.Ordinal));
+        }
+
+        [TestMethod]
+        public void SkipReason_FirmwareButNoRequiredParams_MentionsMatchRequireParams()
+        {
+            foreach (var count in new[] { 0, -1 })
+            {
+                var reason = ProfileFolder.SkipReason("ArduPlane", count);
+                Assert.IsFalse(string.IsNullOrEmpty(reason));
+                StringAssert.Contains(reason, "match.requireParams");
+            }
+        }
+
+        [TestMethod]
+        public void SkipReason_FirmwareAndRequiredParams_ReturnsNull()
+        {
+            Assert.IsNull(ProfileFolder.SkipReason("ArduPlane", 1));
+        }
+
+        [TestMethod]
+        public void ReadProfiles_WithoutRequireParams_IsLeftOutAndErrorNamesTheFolder()
+        {
+            var root = Path.Combine(Path.GetTempPath(), "ProfileFolderTests_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                WriteProfile(root, "good-plane", "{ \"id\": \"good\", \"match\": { \"firmware\": \"ArduPlane\", \"requireParams\": { \"Q_ENABLE\": 1 } } }");
+                WriteProfile(root, "no-params-plane", "{ \"id\": \"loose\", \"match\": { \"firmware\": \"ArduPlane\" } }");
+                WriteProfile(root, "empty-params-plane", "{ \"id\": \"empty\", \"match\": { \"firmware\": \"ArduPlane\", \"requireParams\": {} } }");
+
+                var method = typeof(DHHControl).GetMethod("ReadProfiles", BindingFlags.NonPublic | BindingFlags.Static);
+                Assert.IsNotNull(method, "DHHControl.ReadProfiles not found");
+                var result = method.Invoke(null, new object[] { root, root, root });
+                var flags = BindingFlags.Public | BindingFlags.Instance;
+                var list = (IList) result.GetType().GetField("List", flags).GetValue(result);
+                var errors = (string) result.GetType().GetField("Errors", flags).GetValue(result);
+
+                CollectionAssert.AreEqual(new[] { "good" }, list.Cast<object>().Select(p => p.ToString()).ToArray(), errors);
+                StringAssert.Contains(errors, "no-params-plane");
+                StringAssert.Contains(errors, "empty-params-plane");
+                StringAssert.Contains(errors, "match.requireParams");
+            }
+            finally
+            {
+                try { Directory.Delete(root, true); } catch { }
+            }
+        }
+
+        private static void WriteProfile(string root, string folder, string json)
+        {
+            var dir = Path.Combine(root, folder);
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "profile.json"), json, new UTF8Encoding(false));
         }
 
         // ArmedLatch

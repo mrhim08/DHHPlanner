@@ -640,7 +640,7 @@ namespace DHH.Planner
                         try
                         {
                             var prof = Profile.Load(pj);
-                            var skip = ProfileFolder.SkipReason(prof.Firmware);
+                            var skip = ProfileFolder.SkipReason(prof.Firmware, prof.RequireParams.Count);
                             if (skip != null) err.AppendLine(Path.GetFileName(d) + ": " + skip);
                             else r.List.Add(prof);
                         }

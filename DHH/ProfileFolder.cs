@@ -38,10 +38,12 @@ namespace DHH.Planner
         }
 
         // Why a profile is left out of the list, or null when it is usable.
-        public static string SkipReason(string matchFirmware)
+        public static string SkipReason(string matchFirmware, int requireParamCount)
         {
-            return string.IsNullOrWhiteSpace(matchFirmware)
-                ? "thiếu match.firmware trong profile.json, hồ sơ bị bỏ qua"
+            if (string.IsNullOrWhiteSpace(matchFirmware))
+                return "thiếu match.firmware trong profile.json, hồ sơ bị bỏ qua";
+            return requireParamCount <= 0
+                ? "thiếu match.requireParams trong profile.json, hồ sơ bị bỏ qua"
                 : null;
         }
 
