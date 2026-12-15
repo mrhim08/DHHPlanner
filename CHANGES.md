@@ -421,6 +421,7 @@ Behaviour that differs from upstream because the fork fixed it:
 - Aborting a script when none is running is a no-op rather than a crash
 - With Bluetooth on, the scan for Bluetooth telemetry radios doesn't crash the app as it finishes
 - Servo Output's function dropdown shows the real value for REAL32-stored integer params such as `SERVOn_FUNCTION`; upstream truncates and can show the option below (Gripper for LandingGear)
+- The Bingo tab's saved battery and margin values read back correctly on a PC that uses a decimal comma (8.5 is not read as 85)
 - Firmware flashing and the installer/release zip work on current .NET builds
 - Builds cleanly in Visual Studio 2022 and with `dotnet build` / `dotnet test`
 

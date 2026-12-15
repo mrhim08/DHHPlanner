@@ -58,6 +58,16 @@ namespace MissionPlanner.Controls.PPS
         /// <summary>Estimate the pack's resistance from the live voltage and current, in place of the cells'.</summary>
         public bool LiveResistance => liveResistance.Checked;
 
+        // The numbers are saved in invariant text (see the ValueChanged handlers), so read them back the same way.
+        private static double ReadNumber(string setting, double fallback)
+        {
+            return double.TryParse(Settings.Instance[setting], System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var value) && !double.IsNaN(value) &&
+                !double.IsInfinity(value)
+                ? value
+                : fallback;
+        }
+
         public BingoPanel()
         {
             Padding = new Padding(8, 4, 8, 8);
@@ -70,7 +80,7 @@ namespace MissionPlanner.Controls.PPS
             margin = new NumericUpDown
             {
                 Minimum = 0, Maximum = 50, DecimalPlaces = 0, Increment = 1, Width = 60, Location = new Point(56, 5),
-                Value = (decimal) Math.Max(0, Math.Min(50, Settings.Instance.GetDouble(MarginSetting, DefaultMargin)))
+                Value = (decimal) Math.Max(0, Math.Min(50, ReadNumber(MarginSetting, DefaultMargin)))
             };
             var percent = new Label { Text = "% battery", AutoSize = true, Location = new Point(120, 8) };
 
@@ -85,20 +95,20 @@ namespace MissionPlanner.Controls.PPS
             cells.Items.Add("Auto");
             for (int n = 2; n <= 24; n++)
                 cells.Items.Add(n + "S");
-            int savedCells = (int) Settings.Instance.GetDouble(CellsSetting, 0);
+            int savedCells = (int) ReadNumber(CellsSetting, 0);
             cells.SelectedIndex = savedCells >= 2 && savedCells <= 24 ? savedCells - 1 : 0;
 
             parallel = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 52, Location = new Point(402, 4) };
             for (int n = 1; n <= 12; n++)
                 parallel.Items.Add(n + "P");
-            int savedParallel = (int) Settings.Instance.GetDouble(ParallelSetting, 1);
+            int savedParallel = (int) ReadNumber(ParallelSetting, 1);
             parallel.SelectedIndex = savedParallel >= 1 && savedParallel <= 12 ? savedParallel - 1 : 0;
 
             var resistanceLabel = new Label { Text = "IR", AutoSize = true, Location = new Point(466, 8) };
             resistance = new NumericUpDown
             {
                 Minimum = 0, Maximum = 200, DecimalPlaces = 1, Increment = 0.5M, Width = 56, Location = new Point(488, 5),
-                Value = (decimal) Math.Max(0, Math.Min(200, Settings.Instance.GetDouble(CellResistanceSetting, DefaultCellMilliohm)))
+                Value = (decimal) Math.Max(0, Math.Min(200, ReadNumber(CellResistanceSetting, DefaultCellMilliohm)))
             };
             var milliohm = new Label { Text = "mΩ/cell", AutoSize = true, Location = new Point(548, 8) };
             liveResistance = new CheckBox
