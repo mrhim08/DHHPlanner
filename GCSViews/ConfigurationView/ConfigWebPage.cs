@@ -15,6 +15,8 @@ namespace MissionPlanner.GCSViews.ConfigurationView
     /// </summary>
     public abstract class ConfigWebPage : MyUserControl, IActivate
     {
+        private static readonly log4net.ILog log = log4net.LogManager.GetLogger(typeof(ConfigWebPage));
+
         private const int ReachTimeoutMs = 2000;
 
         private readonly WebView2 webView;
@@ -106,7 +108,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine("WebView2 error: " + ex.Message);
+                log.Error("WebView2 error", ex);
             }
             finally
             {

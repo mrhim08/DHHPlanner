@@ -295,5 +295,5 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
   skipped when `FOLDERLOCKED` is set, read before the old product goes from `HKLM\Software\DHH RC Lab\DHHPlanner`
   `FolderLocked=1`, which the component `FolderLockedMark` writes and an uninstall removes. `.github/workflows/msi-check.yml`
   installs the MSI on clean runners and measures permissions, certificates and drivers; it runs on a push to `msi-check/**`
-  and by hand, and publishes nothing.
+  and by hand, and publishes nothing. The WebView2 profile lives in `%LOCALAPPDATA%\<AppConfigName>\WebView2` (`Utilities\WebViewDataFolder.cs`, called at the start of `Program.Main`) because the install folder is not writable.
 - **Commits.** Messages carry no AI attribution trailers. Do not commit or push unless asked.

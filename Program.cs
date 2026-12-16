@@ -125,6 +125,7 @@ namespace MissionPlanner
         public static void Main(string[] args)
         {
             StartMulticoreJit();
+            WebViewDataFolder.Set();
             // the theme's reader (XmlSerializer makes its code the first time a type is read), on another core while
             // the settings and logging start; ThemeManager.LoadTheme's then comes from its cache
             Task.Run(() =>

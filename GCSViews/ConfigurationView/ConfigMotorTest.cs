@@ -14,6 +14,8 @@ namespace MissionPlanner.GCSViews.ConfigurationView
 {
     public partial class ConfigMotorTest : MyUserControl, IActivate
     {
+        private static readonly log4net.ILog log = log4net.LogManager.GetLogger(typeof(ConfigMotorTest));
+
         // Motor function values in ArduPilot (33 = Motor1, 34 = Motor2, etc.)
         private const int MOTOR_FUNCTION_BASE = 33;
         private const int MAX_SERVO_CHANNELS = 16;
@@ -89,7 +91,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
             }
             catch (Exception ex)
             {
-                Debug.WriteLine("WebView2 initialization error: " + ex.Message);
+                log.Error("WebView2 initialization error", ex);
             }
 
             motormax = this.get_motormax();
