@@ -234,7 +234,8 @@ namespace MissionPlanner.Joystick
         /// <summary>
         /// Loads a vehicle type's configuration for a joystick, which Save then writes. With none saved for that pair it
         /// reads the type's from before, else (keepIfUnsaved) keeps what it holds, so it can be saved as that type's, or
-        /// else starts from the joystick's configuration saved last.
+        /// else starts from the defaults (never from another vehicle type's file, nor from the file with no type, which
+        /// is the type Other vehicles').
         /// </summary>
         public void LoadConfig(string type, string device, bool keepIfUnsaved = false)
         {
@@ -246,8 +247,6 @@ namespace MissionPlanner.Joystick
                 source = (type, device);
             else if (ConfigSaved(type, ""))
                 source = (type, "");
-            else if (!keepIfUnsaved)
-                source = NewestSaved(device);
 
             ConfigType = type;
             ConfigDevice = device;

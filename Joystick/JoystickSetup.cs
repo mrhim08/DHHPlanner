@@ -531,20 +531,22 @@ namespace MissionPlanner.Joystick
 
         /// <summary>
         /// As a vehicle connects, the page goes to its type's configuration (unless the joystick is enabled, when it
-        /// keeps the one it runs on); as it disconnects, the type can be chosen again.
+        /// keeps the one it runs on, and goes to it once the joystick is not enabled, however it stopped); as it
+        /// disconnects, the type can be chosen again.
         /// </summary>
         private void FollowVehicle()
         {
             var vehicle = JoystickBase.VehicleConfigType(MainV2.comPort);
-            if (vehicle == lastVehicle || switching)
+            var joy = MainV2.joystick;
+            var follow = vehicle != null && joy != null && !joy.enabled && joy.ConfigType != vehicle;
+            if (switching || (vehicle == lastVehicle && !follow))
                 return;
 
             switching = true;
             try
             {
                 lastVehicle = vehicle;
-                var joy = MainV2.joystick;
-                if (vehicle != null && joy != null && !joy.enabled && joy.ConfigType != vehicle)
+                if (follow)
                 {
                     ConfirmLeave(false);
                     SwitchConfig(vehicle, false);
@@ -672,9 +674,11 @@ namespace MissionPlanner.Joystick
                 {
                 }
 
-                if (joy.ConfigDevice != device)
+                // another joystick, or the connected vehicle's type is not the one held (it may have changed while enabled)
+                var vehicle = JoystickBase.VehicleConfigType(MainV2.comPort);
+                if (joy.ConfigDevice != device || (vehicle != null && vehicle != joy.ConfigType))
                 {
-                    joy.LoadConfig(JoystickBase.VehicleConfigType(MainV2.comPort) ?? joy.ConfigType, device);
+                    joy.LoadConfig(vehicle ?? joy.ConfigType, device);
                     dirty = false;
                 }
             }
@@ -1400,6 +1404,8 @@ namespace MissionPlanner.Joystick
                 // the configuration the page shows, edits included, not the files again
                 if (MainV2.joystick == null)
                     OpenConfigJoystick();
+                // the connected vehicle's type now, not at the timer's next tick
+                FollowVehicle();
                 var joy = MainV2.joystick;
 
                 joy.elevons = CHK_elevons.Checked;
