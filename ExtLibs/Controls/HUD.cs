@@ -182,6 +182,13 @@ namespace MissionPlanner.Controls
 
         public bool SixteenXNine = false;
 
+        /// <summary>
+        /// Takes the size it is given, rather than keeping to 4:3 or 16:9 (<see cref="SixteenXNine"/>), with the video
+        /// scaled to cover it and cropped about its middle rather than stretched. The host keeps it from 2:1 (the
+        /// widest) to 1:1 (the tallest).
+        /// </summary>
+        public bool Freeform = false;
+
         [System.ComponentModel.Browsable(true), DefaultValue(true)]
         public bool displayheading { get; set; }
 
@@ -1237,6 +1244,9 @@ namespace MissionPlanner.Controls
         public Bitmap objBitmap = new Bitmap(1024, 1024, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
         private int count = 0;
         private DateTime countdate = DateTime.Now;
+        // the first draw-time window holds the one-off setup of the first frame (0.3 to 2+ s on a
+        // software renderer), so it is not used to decide that OpenGL is too slow
+        private bool firstDrawWindow = true;
         private HUD graphicsObject;
         internal IGraphics graphicsObjectGDIP;
 
@@ -1510,6 +1520,11 @@ namespace MissionPlanner.Controls
                     if (!base.Context.IsCurrent || DateTime.Now.Second % 5 == 0)
                         MakeCurrent();
 
+                    // drawn at the size it is: a resize before it started (OnResize waits for that) left the
+                    // projection at the size it was made at
+                    if (_glSize != Size)
+                        SetProjection();
+
                     GL.Clear(ClearBufferMask.ColorBufferBit);
 
                 }
@@ -1573,8 +1588,9 @@ namespace MissionPlanner.Controls
             {
                 countdate = DateTime.Now;
                 Console.WriteLine("HUD " + count + " hz drawtime " + (huddrawtime / count) + " gl " + opengl);
-                if ((huddrawtime / count) > 1000)
+                if ((huddrawtime / count) > 1000 && !firstDrawWindow)
                     opengl = false;
+                firstDrawWindow = false;
 
                 count = 0;
                 huddrawtime = 0;
@@ -2228,7 +2244,19 @@ namespace MissionPlanner.Controls
                     {
                         try
                         {
-                            graphicsObject.DrawImage(_bgimage, 0, 0, this.Width, this.Height);
+                            if (Freeform)
+                            {
+                                // scaled to cover the HUD, its middle kept and the rest cropped
+                                var cover = Math.Max((float) Width / _bgimage.Width, (float) Height / _bgimage.Height);
+                                var coverWidth = (int) Math.Ceiling(_bgimage.Width * cover);
+                                var coverHeight = (int) Math.Ceiling(_bgimage.Height * cover);
+                                graphicsObject.DrawImage(_bgimage, (Width - coverWidth) / 2, (Height - coverHeight) / 2,
+                                    coverWidth, coverHeight);
+                            }
+                            else
+                            {
+                                graphicsObject.DrawImage(_bgimage, 0, 0, this.Width, this.Height);
+                            }
                         }
                         catch (Exception ex)
                         {
@@ -2295,10 +2323,18 @@ namespace MissionPlanner.Controls
                 // draw sky
                 if (bgon == true)
                 {
-                    RectangleF bg = new RectangleF(-halfwidth * 2, -halfheight * 2, this.Width * 2,
-                        halfheight * 2 + pitchoffset);
+                    // The sky and ground are drawn turned with the roll, so the HUD's corners can be as far as half its
+                    // diagonal from the middle in any direction: both reach at least that far, from the horizon to the
+                    // top or bottom and across, else a wide HUD rolled over shows the background past their ends. At
+                    // least the height and width they always had, for the same gradients on an ordinary shape.
+                    float reach = (float) Math.Sqrt((double) halfwidth * halfwidth + (double) halfheight * halfheight) + 2;
+                    float extentY = Math.Max(halfheight * 2, reach);
+                    float extentX = Math.Max(halfwidth * 2, reach);
 
-                    if (bg.Height != 0)
+                    // from the top to the horizon; none when the horizon is past the top (nose far up)
+                    RectangleF bg = new RectangleF(-extentX, -extentY, extentX * 2, extentY + pitchoffset);
+
+                    if (bg.Height > 0)
                     {
                         using (LinearGradientBrush linearBrush = new LinearGradientBrush(
                             bg, _skyColor1, _skyColor2, LinearGradientMode.Vertical))
@@ -2306,11 +2342,11 @@ namespace MissionPlanner.Controls
                             graphicsObject.FillRectangle(linearBrush, bg);
                         }
                     }
-                    // draw ground
+                    // draw ground: from the horizon to the bottom; none when the horizon is past the bottom
 
-                    bg = new RectangleF(-halfwidth * 2, pitchoffset, this.Width * 2, halfheight * 2 - pitchoffset);
+                    bg = new RectangleF(-extentX, pitchoffset, extentX * 2, extentY - pitchoffset);
 
-                    if (bg.Height != 0)
+                    if (bg.Height > 0)
                     {
                         using (
                             LinearGradientBrush linearBrush = new LinearGradientBrush(
@@ -2322,7 +2358,7 @@ namespace MissionPlanner.Controls
                     }
 
                     //draw centerline
-                    graphicsObject.DrawLine(this._whitePen, -halfwidth * 2, pitchoffset + 0, halfwidth * 2,
+                    graphicsObject.DrawLine(this._whitePen, -extentX, pitchoffset + 0, extentX,
                         pitchoffset + 0);
                 }
 
@@ -4162,6 +4198,22 @@ namespace MissionPlanner.Controls
             }
         }
 
+        // the size the GL projection and viewport were last set for
+        private Size _glSize;
+
+        // the GL projection and viewport for the size it is now; the context is current
+        private void SetProjection()
+        {
+            GL.MatrixMode(MatrixMode.Projection);
+            GL.LoadIdentity();
+            GL.Ortho(0, Width, Height, 0, -1, 1);
+            GL.MatrixMode(MatrixMode.Modelview);
+            GL.LoadIdentity();
+
+            GL.Viewport(0, 0, Width, Height);
+            _glSize = Size;
+        }
+
         public void doResize()
         {
             // A resize makes the GL context current, and a context is current on one thread at a time: made current
@@ -4194,7 +4246,12 @@ namespace MissionPlanner.Controls
 
             base.OnResize(e);
 
-            if (SixteenXNine)
+            if (Freeform)
+            {
+                // the size it's given, whatever it is: the host keeps it from 2:1 to 1:1. Setting its own height
+                // here, as the fixed shapes do, fights a docked layout and leaves it drawing at an old size.
+            }
+            else if (SixteenXNine)
             {
                 int ht = (int) (this.Width / 1.777f);
                 if (ht >= this.Height + 5 || ht <= this.Height - 5)
@@ -4257,14 +4314,7 @@ namespace MissionPlanner.Controls
                 if (opengl)
                 {
                     MakeCurrent();
-
-                    GL.MatrixMode(MatrixMode.Projection);
-                    GL.LoadIdentity();
-                    GL.Ortho(0, Width, Height, 0, -1, 1);
-                    GL.MatrixMode(MatrixMode.Modelview);
-                    GL.LoadIdentity();
-
-                    GL.Viewport(0, 0, Width, Height);
+                    SetProjection();
                 }
             }
             catch

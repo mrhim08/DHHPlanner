@@ -179,7 +179,8 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
   follows the selected one and draws the rest as the 2D map does (`GMapMarkerBase.InactiveDisplayStyle`), marked by
   `VehicleMarkerOverlay`'s beacon. `QuadRenderer` quads take an opacity, which the beacon and the waypoint markers' fade near the vehicle use.
   `VehicleTracker` dead-reckons and Kalman-filters the pose (MAVLink velocity is north, east, down); the trail and
-  ADS-B prediction smooth too, and `Map3DSettings.SmoothMovement` turns all of it off for raw telemetry. A tailsitter's
+  ADS-B prediction smooth too, and `Map3DSettings.SmoothMovement` turns all of it off for raw telemetry, as a telemetry
+  log playing does (`Map3D.SmoothMovement`; FlightData feeds a log's vehicle as a link's, `HasVehicleData`). A tailsitter's
   attitude arrives in its hover frame (90° plus `Q_TRIM_PITCH` nose down from the airframe) from the end of the
   transition into hover to the end of the one out of it; `Scene/TailsitterFrame` finds which frame each report is in (the
   vehicle's VTOL state or mode, and the 90° jump the report makes at a transition's end), and the tracker gives the model
@@ -195,7 +196,33 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
   through `myGMAP.AnimateZoom` / `SetZoom`, and zoom controls sync to `ZoomTarget`, not `Zoom`, so the
   write-back doesn't cut the animation short. Hidden shapes are skipped by that re-projection, which is why
   `FlightData.UpdateOverlayVisibility` hides the no-fly shapes (`NoFly/*.kmz`, ~200k points worldwide) away
-  from the view.
+  from the view. The DATA map's settings gear (`MapButton.GearBitmap`, the 3D map's too), Follow button, mission
+  progress, zoom, wind compass and the vehicle's position (`FlightData.PositionReadout`, `Coords.Text`; the scale bar
+  is raised over it) are drawn on it by `Controls/DataMapOverlay`, its
+  `myGMAP.OverlayPanel` (which takes the mouse over them, with `Controls/HoverTip` tooltips); the designer's `windDir1`,
+  `TRK_zoom`, `Zoomlevel` and `distanceBar1` are hidden and only hold values (the progress is
+  `DistanceBar.GetProgress`). Follow (`FlightData.SetFollow`, saved under the old Auto Pan key `CHK_autopan`) runs
+  `AutoPanTick`; a drag on the map turns it off without saving. The legend of the vehicle's lines is in its settings,
+  which are `Controls/Map2DSettingsDialog` (the gear, or Config, Planner's 2D Map Settings; it took over Config,
+  Planner's Map & Display group and keeps its setting keys, whose designer controls are left unshown) and
+  `Controls/Map2DSettings` for its own (wind, mission progress, the position and its coordinates, Double-click to go
+  there, Click on a waypoint to go there: `FlightData.WaypointAt` / `GoToWaypoint`, set current then Auto after
+  `Common.MessageShowAgain`). Under the map is a second `ThemedTabStrip` (`_mapTabStrip`): its tabs, a `Closable`
+  `Controls/FlatTabs`, are in the designer's `panel1`, whose `tableMap` row grows with the rows they wrap onto
+  (`FlatTabs.PreferredHeight`; there is no overflow menu), and its pages in `splitContainer1`'s lower pane, open while a
+  tab is (`FlightData.UpdateSplitContainerLayout`). Both strips hold the screen's tabs (`TabListOriginal`, Live Data
+  and the 3D map tabs built in code as Swarm is), each on one side or removed: dragged between them (`DragGroup`,
+  `FlatTabs.TabDropped`), Remove on a tab's right-click, the + (`ShowAdd`) adding a removed one back.
+  `Utilities/TabArrangement` (tested in `MissionPlannerTests/Utilities/TabArrangementTests.cs`) reads the sides
+  from `FlightData_HudTabs`, `FlightData_MapTabs` and `FlightData_RemovedTabs`, and the one open under the map is
+  `FlightData_MapTabOpen`. Until they are kept (a new install, an upgrade) each side is `FlightData.HudTabDefaults` /
+  `MapTabDefaults` with the 3D map open, and `RemovedTabDefaults` start removed; the old `tabcontrolactions` is
+  written for plugins but not read. Reset Tabs (a right-click off the tabs, `FlatTabs.EmptyRightClicked`) forgets
+  the four keys and keeps the defaults. A tab's page is started as it shows and stopped as it hides
+  (`tabControl1_SelectedIndexChanged`, `TabShown` / `TabHidden`), not on every change of the other side.
+  Live Data is a `MAVLinkFieldGraph` following several Status values (`FollowStatus(names, labels)`), kept under the
+  old tuning graph's `Tuning_Graph_Selected`; the designer's `zg1` and its `list1`..`list20` code, and its graph and
+  parameters split (`splitContainer2`), are left hidden.
 - **GMap fractional zoom.** A fractional zoom is drawn scaled (and rotated) about `Core.renderOffset`, which
   is the view centre only after a whole-level zoom or a `Position` set; a `Core.DragOffset` pan moves it, and
   `Core.FromLocalToLatLng` / `FromLatLngToLocal` leave the scale out. Pan with `myGMAP.Pan` (keeps
@@ -229,6 +256,7 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
   its page runs, as at the default 15.6 ms no wait is short enough for more than about 64 Hz. `Joystick/JoystickSetup`
   builds the whole page in Load (its timer only shows live values) and its rows choose with `ChoiceBox`, which makes a
   ComboBox only while open: a ComboBox per row (a native window holding every item) took seconds to create.
+  A configuration belongs to a vehicle type and a joystick (`JoystickBase.LoadConfig`, files `joystickaxis<type>-<joystick>.xml` and `joystickbuttons...`, `ConfigFileName`); upstream's one per type (`joystickaxisArduPlane.xml`, no joystick) is read for a joystick without its own and never written, so a Mission Planner data folder still works. A vehicle reads Copter until its heartbeat, so the type is the connected vehicle's (`VehicleConfigType`), else the one last saved for (`joystick_config_type`). `JoystickSetup.Open` keeps one window, and the page edits the same `MainV2.joystick` through Enable and Disable (`start` loads only for another joystick). The naming has tests in `MissionPlannerTests/ArduPilot/JoystickConfigFileTests.cs`. `Joystick/JoystickDevices` lists the joysticks after MainV2's `DeviceChanged` notifications (or `/dev/input` changing on Linux) on a worker thread, never by polling, for the window and the toolbar's `Controls/ToolStripJoystickButton` (after `toolStripVehicleState`, which `Refit`s around it; a picture box hosted on the bar, since a ToolStrip spends the first click on one of its own items activating the window while another is active; its menu and the GPS's are both `Controls/ToolbarIconMenu`, so the two icons open, close and look alike), which follows `JoystickBase.EnabledChanged` (raised by `start` and `clearRCOverride`) and enables through `JoystickSetup.ToggleEnabled`.
 - **Multiple aircraft.** `Utilities/VehicleParamLoader` downloads the parameters of a link's other autopilots over
   MAVFTP after the connect, one at a time (`VehicleParamQueue`), never the selected one (the connect's or the switch's
   to load, so a cancel or Ctrl holds), off while `Suspend()` is held for commands and when the Planner setting
@@ -261,10 +289,15 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
   window from creation (DWM's `DWMWA_CLOAK`, `OnHandleCreated`: shown and painting, unseen) and `AfterFirstShow`,
   posted at the end of `OnLoad`, reveals it in place of the splash on the first idle, then loads the plugins on the next
   (as the compiled .cs plugins always were; `MainV2.OnLoad` doesn't call the base, so `Shown` never fires). FlightData's
-  saved split ratios are applied before that (`FlightData.ApplyPendingLayout`). Upstream's `example*.cs` plugins aren't shipped: one
+  saved split ratios are applied before that (`FlightData.ApplyPendingLayout`), again if the window or a plugin lays
+  the screen out again before it's used (`ReapplySplitsIfResized`), and saved as the user lets a split bar go
+  (`SplitterBar.OnDragEnded`), not at close. Upstream's `example*.cs` plugins aren't shipped: one
   `None Remove` block at the end of `MissionPlanner.csproj` undoes their copy items (left as upstream has them, for
   merges), and `Program.CleanupFiles` deletes an install's copies. The log keeps `%file:%line`; the per-launch Mono
-  checks aren't logged.
+  checks aren't logged. Config, Planner's Reset (`Program.RestartResettingSettings`) closes the window and,
+  once `Application.Run` returns, starts the app again with `/resetsettings <pid>`; that run waits for the old process
+  to exit (it saves its settings as it closes), then, before anything reads `Settings`, `Settings.ResetCurrentConfig`
+  keeps the current profile's file as a `.bak` and leaves it empty, so `HandleDhhEditionUpgrade` sets up a first run.
 - **Updates.** `Update.DoUpdate` hashes the installed files against the release's `checksums.txt` and fetches the
   differing ones out of `DHHPlanner.zip` with `Utilities/UpdateDownload`: it reads the zip's central directory by
   HTTP range, then each changed file's bytes (files near each other in one request) into a `.new` for `Updater.exe`,
@@ -296,4 +329,57 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
   `FolderLocked=1`, which the component `FolderLockedMark` writes and an uninstall removes. `.github/workflows/msi-check.yml`
   installs the MSI on clean runners and measures permissions, certificates and drivers; it runs on a push to `msi-check/**`
   and by hand, and publishes nothing. The WebView2 profile lives in `%LOCALAPPDATA%\<AppConfigName>\WebView2` (`Utilities\WebViewDataFolder.cs`, called at the start of `Program.Main`) because the install folder is not writable.
+- **MAVLink Inspector.** `Controls/MAVLinkInspectorControl` is the whole inspector (the FLY screen's Inspector tab; the
+  `MAVLinkInspector` window from Config, Advanced only hosts it): an owner-drawn tree of systems, components, messages
+  and fields, and the last readings of each message (up to the graph's points, at most 2000), so a selected field is
+  graphed at once in a `MAVLinkFieldGraph`. A TreeView can't hide nodes, so it keeps every node it has made and the
+  search rebuilds the tree from them (`Rebuild`), keeping what was open and the selection. A graph follows its field on the link itself and draws on a timer;
+  `MAVLinkGraphWindow` holds a popped-out one, unowned so it outlives the inspector. Field values, units and the numbers
+  to graph are `Utilities/MAVLinkFields`, tested in `MissionPlannerTests/Utilities/MAVLinkFieldsTests.cs`. The graph
+  redraws its curves from the readings it keeps on each draw (reusing its arrays and points), so Smooth, Best fit and
+  Derivative apply to all of them; that math and the statistics are `Utilities/SeriesAnalysis`, tested in
+  `MissionPlannerTests/Utilities/SeriesAnalysisTests.cs`. The value axis is held (`SeriesAnalysis.HoldRange`) rather
+  than refitted every draw, and the statistics line is drawn double-buffered and only grows at a width, as both
+  flickered at the 10 Hz redraw.
+- **Multi Plot.** `Controls/MultiPlot` (the Multi Plot button in Live Data's tools, one window at a time) is a
+  grid of `MAVLinkFieldGraph`s, titled and removable (an x), their tools hidden (`ShowTools`) and set for all of them
+  from the window's bar: each follows a MAVLink field as the inspector's does, or a
+  Status value (`FollowStatus`: `Utilities/StatusValues` reads `CurrentState`'s number and yes/no properties 20 times
+  a second). `Controls/MultiPlotPicker` lists both, the fields of the messages each system and component has sent
+  (`MAVState.packetspersecond`). The columns (`Utilities/MultiPlotGrid`, nearest 5:3 per graph; an even count
+  only into columns that divide it, an odd one's short last row sharing its width) and the remembered list
+  (`Utilities/MultiPlotGraph`, one setting) are pure, tested in `MissionPlannerTests/Utilities/MultiPlotTests.cs`.
+- **Logs tab.** `Controls/Logs/LogsPanel` is the FLY screen's Logs tab, built by `FlightData.BuildLogsTab` before the tab
+  strips take the pages (the designer's `tableLayoutPanelLogs` and its group boxes are left unused, and upstream's
+  `Log/LogDownloadMavLink` window with them): `DataflashLogs` and `TelemetryLogs` over flat tabs along its bottom
+  (`FlightData_LogsPage`). Dataflash Logs lists the vehicle's logs only on Refresh and downloads them on a thread of
+  their own, holding `VehicleParamLoader.Suspend()`; Cancel uses `MAVLinkInterface.GetLog`'s overload with a
+  `CancellationToken` (upstream's code), which sends LOG_REQUEST_END and deletes the part downloaded. The screen's log
+  tools are handed to it as `LogAction`s under their translated names. Telemetry Logs lists the tlogs under the log
+  folder as `LogSort` files them (`Utilities/TelemetryLogIndex`) and lays out the screen's playback controls
+  (`BUT_playlog`, `tracklog`, `lbl_logpercent`, the speed box), which `FlightData` goes on driving; Play plays the log
+  picked in the list when it isn't the one open (`PlayClicked`). A log playing is read in place of the link, so playback
+  is off while a connected vehicle is armed (`TelemetryLogs.PlaybackLocked`: the page, Space, Play and Load Log). Both
+  lists are a `LogGrid`, a `DataGridView` that paints itself, as the theme pass styles only the plain type and the main
+  window themes a form again as it activates. The index and the download's status line (`Utilities/LogDownloadText`)
+  have tests in `MissionPlannerTests/Utilities/`.
+- **Usage statistics.** `ExtLibs/Utilities/Tracking.cs`, with upstream's public API, sends the anonymous statistics to
+  PostHog in batches from the thread pool: `$screen`, `firmware_upload`, `timing` and `$exception` (each distinct one
+  once a run, its message without paths, IPs or the user name), person-less under the `guid` setting's id, dropped on
+  failure, the last ones given a second at exit. Nothing is sent while `Tracking.OptOut` (Config, Planner's opt-out,
+  `analyticsoptout`) is set, and upstream's changes to its Google Analytics code don't apply here. `Tracking.AddEvent`
+  sends the app's own events.
+- **Flights.** `CurrentState` records each vehicle's flight (`GetFlight`, an `ExtLibs/ArduPilot/FlightRecord`) from
+  the heartbeat that arms it (or the first one heard, `ArmedBeforeConnect`) to the one that disarms it, its link's
+  vehicles cleared (`MAVList.Clear`, a reconnect) or a disconnect or exit (`FlightTracking.EndFlights`), and raises
+  `FlightStarted` and `FlightEnded`. `UpdateCurrentSettings` samples it five times a second for the extremes; the time
+  in the air, distance and battery used are what `timeSinceArmInAir`, `distTraveled` and the autopilot's mAh and Wh
+  went up by, counts that start again with a new connection added up. The position is kept only for the distance
+  from home. `Utilities/FlightTracking` turns the events into `vehicle_armed` and `vehicle_disarmed` (linked by
+  `flight_id`; not for a log playing, a vehicle on two links once) and, after one of a minute and 100 m, shows
+  `FlightInfo.SummaryText` in `Common.MessageShowAgain`, whose Show me again is Config, Planner's **Show a flight
+  summary on disarm** (`SHOWAGAIN_FlightSummary`). `FlightInfo` (what the vehicle is, its board without the serial
+  number, a hashed `vehicle_id`, alerts from status texts, the summary's text) and `FlightRecord` are pure, tested
+  with the heartbeats on a link in `MissionPlannerTests/ArduPilot/FlightRecordTests.cs`. Nothing sent may say where a
+  vehicle or the user is.
 - **Commits.** Messages carry no AI attribution trailers. Do not commit or push unless asked.

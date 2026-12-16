@@ -78,12 +78,10 @@ namespace MissionPlanner
         private DateTime _lastcurrent = DateTime.MinValue;
 
         private DateTime _lastcurrent2 = DateTime.MinValue;
-        private float _localsnrdb;
 
         private uint _mode = 99999;
 
         private PointLatLngAlt _base = new PointLatLngAlt();
-        private float _remotesnrdb;
 
         private float _sonarrange;
         private int _rangefinderalt_index = int.MaxValue;
@@ -145,11 +143,12 @@ namespace MissionPlanner
 
         private DateTime lastdata = DateTime.MinValue;
 
+        // when EKF_STATUS_REPORT was last received (message time, so log playback works),
+        // null if never; it is preferred over ESTIMATOR_STATUS
+        private DateTime? lastekfstatusreport = null;
+
         // for calc of sitl speedup
         internal DateTime lastimutime = DateTime.MinValue;
-        private PointLatLngAlt lastpos = new PointLatLngAlt();
-        private DateTime lastremrssi = DateTime.Now;
-        private DateTime lastrssi = DateTime.Now;
 
         private DateTime lastsecondcounter = DateTime.Now;
 
@@ -1130,7 +1129,7 @@ namespace MissionPlanner
                 if (float.IsNaN(_verticalspeed)) _verticalspeed = 0;
                 return _verticalspeed * multiplierspeed;
             }
-            set => _verticalspeed = _verticalspeed * 0.4f + value * 0.6f;
+            set => _verticalspeed = value;
         }
 
         [DisplayText("Vertical Speed (fpm)")][GroupText("Position")] public double verticalspeed_fpm => vz * -3.28084 * 60;
@@ -1187,7 +1186,7 @@ namespace MissionPlanner
             {
                 if (_alt_error == value) return;
                 _alt_error = value;
-                targetalt = targetalt * 0.5f + (float)Math.Round(alt + alt_error, 0) * 0.5f;
+                targetalt = (float)Math.Round(alt + alt_error, 0);
             }
         }
 
@@ -1210,7 +1209,7 @@ namespace MissionPlanner
             {
                 if (_aspd_error == value) return;
                 _aspd_error = value;
-                targetairspeed = targetairspeed * 0.5f + (float)Math.Round(airspeed + aspd_error, 0) * 0.5f;
+                targetairspeed = (float)Math.Round(airspeed + aspd_error, 0);
             }
         }
 
@@ -1267,12 +1266,191 @@ namespace MissionPlanner
         }
 
         [DisplayFieldName("distTraveled.Field")]
-        [DisplayText("Dist Traveled (dist)")][GroupText("Position")] public float distTraveled { get; set; }
+        [DisplayText("Dist Traveled (dist)")][GroupText("Position")]
+        public float distTraveled
+        {
+            get => (float)(_distTraveled * multiplierdist);
+            set => _distTraveled = value / multiplierdist;
+        }
+
+        // meters, counted as the aircraft's OSD counts them (CountDistanceTraveled), and when it last counted
+        private double _distTraveled;
+        private DateTime _distTraveledTime = DateTime.MinValue;
+
+        // how often the distance is counted, the ground speed under which the vehicle is taken as standing still
+        // (both ArduPilot's AP_OSD), and the longest telemetry gap counted at the speed before it
+        private const double DistanceCountSeconds = 0.1;
+        private const double StandingStillSpeed = 0.178;
+        private const double LongestGapSeconds = 10;
+
+        /// <summary>
+        /// Counts the distance traveled as ArduPilot's OSD does (AP_OSD::update_stats): every 100 ms, the ground speed
+        /// times the time since the last count, while armed, with speeds under 0.178 m/s as standing still. Timed by
+        /// the telemetry's own clock (<see cref="datetime"/>), so a log played back counts as it was flown.
+        /// </summary>
+        private void CountDistanceTraveled()
+        {
+            var now = datetime;
+            var last = _distTraveledTime;
+            var seconds = (now - last).TotalSeconds;
+            if (last != DateTime.MinValue && seconds >= 0 && seconds < DistanceCountSeconds)
+                return;
+
+            _distTraveledTime = now;
+            if (!armed || last == DateTime.MinValue || seconds <= 0 || _groundspeed < StandingStillSpeed)
+                return;
+
+            // a long gap in the telemetry is not taken as flown at the speed before it
+            _distTraveled += _groundspeed * Math.Min(seconds, LongestGapSeconds);
+        }
 
         [DisplayText("Time in Air (sec)")][GroupText("Position")] public float timeSinceArmInAir { get; set; }
 
         [DisplayFieldName("timeInAir.Field")]
         [DisplayText("Time in Air (sec)")][GroupText("Position")] public float timeInAir { get; set; }
+
+        // the flight going on: from the vehicle arming (or being first heard armed) to its disarming
+        private FlightRecord _flight;
+        private DateTime _flightSampled;
+        private bool _heartbeatSeen;
+
+        // the flight is sampled this often for its extremes, and its link is down after this without a packet
+        private static readonly TimeSpan FlightSampleInterval = TimeSpan.FromMilliseconds(200);
+        private static readonly TimeSpan FlightLinkTimeout = TimeSpan.FromSeconds(2);
+
+        /// <summary>
+        /// A vehicle armed, or was first heard armed (<see cref="FlightRecord.ArmedBeforeConnect"/>). Raised on the
+        /// thread that read its heartbeat, for every link, a log playing included.
+        /// </summary>
+        public static event Action<CurrentState, FlightRecord> FlightStarted;
+
+        /// <summary>
+        /// A flight ended, and why: disarmed, disconnected (its link closed or its vehicles cleared) or app_closed.
+        /// </summary>
+        public static event Action<CurrentState, FlightRecord, string> FlightEnded;
+
+        /// <summary>The flight going on, null while disarmed.</summary>
+        public FlightRecord GetFlight()
+        {
+            return _flight;
+        }
+
+        private void StartFlight(bool armedBeforeConnect)
+        {
+            var vehicle = parent == null ? VehicleKind.None : FlightInfo.Classify(parent.aptype);
+            if (vehicle == VehicleKind.None)
+                return;
+
+            var now = DateTime.UtcNow;
+            var flight = new FlightRecord(vehicle, FlightSampleNow(now, true), armedBeforeConnect);
+            _flightSampled = now;
+            _flight = flight;
+
+            try
+            {
+                FlightStarted?.Invoke(this, flight);
+            }
+            catch (Exception ex)
+            {
+                log.Error(ex);
+            }
+        }
+
+        /// <summary>
+        /// Ends the flight going on, if there is one: as the vehicle disarms, or as its link closes or the app does.
+        /// </summary>
+        public void EndFlight(string reason)
+        {
+            var flight = System.Threading.Interlocked.Exchange(ref _flight, null);
+            if (flight == null)
+                return;
+
+            // the state it disarmed in; a link closing or the app leaves the last one
+            if (reason == "disarmed")
+                flight.Add(FlightSampleNow(DateTime.UtcNow, true));
+
+            try
+            {
+                FlightEnded?.Invoke(this, flight, reason);
+            }
+            catch (Exception ex)
+            {
+                log.Error(ex);
+            }
+        }
+
+        /// <summary>The flight's sample, five times a second, as the state is updated (UpdateCurrentSettings).</summary>
+        private void SampleFlight()
+        {
+            var flight = _flight;
+            if (flight == null)
+                return;
+
+            var now = DateTime.UtcNow;
+            if (now - _flightSampled < FlightSampleInterval)
+                return;
+
+            _flightSampled = now;
+            flight.Add(FlightSampleNow(now, parent != null && now - parent.lastvalidpacket < FlightLinkTimeout));
+        }
+
+        /// <summary>
+        /// The state now in SI units, whatever the display's: <see cref="FlightRecord"/> keeps the position only for the
+        /// distance from home.
+        /// </summary>
+        private FlightSample FlightSampleNow(DateTime now, bool linkOk)
+        {
+            var sample = new FlightSample {Time = now, LinkOk = linkOk};
+            if (!linkOk)
+                return sample;
+
+            var dist = multiplierdist != 0 ? multiplierdist : 1;
+            var height = multiplieralt != 0 ? multiplieralt : 1;
+            var speed = multiplierspeed != 0 ? multiplierspeed : 1;
+
+            sample.Mode = mode;
+            sample.Altitude = alt / height;
+            sample.GroundSpeed = groundspeed / speed;
+            sample.AirSpeed = airspeed / speed;
+            sample.ClimbRate = climbrate / speed;
+            sample.HasPosition = lat != 0 || lng != 0;
+            sample.Lat = lat;
+            sample.Lng = lng;
+            sample.Roll = roll;
+            sample.Pitch = pitch;
+            sample.TimeInAir = timeSinceArmInAir;
+            sample.Distance = distTraveled / dist;
+
+            sample.Voltage = battery_voltage;
+            sample.Current = current;
+            sample.Remaining = battery_remaining;
+            sample.UsedMah = battery_usedmah;
+            sample.UsedWh = battery_usedwh;
+
+            // the cells, where the monitor reports them: one without sends the battery's voltage in the first
+            var cells = new[]
+            {
+                battery_cell1, battery_cell2, battery_cell3, battery_cell4, battery_cell5, battery_cell6,
+                battery_cell7, battery_cell8, battery_cell9, battery_cell10, battery_cell11, battery_cell12,
+                battery_cell13, battery_cell14
+            }.Where(v => v > 0).ToList();
+            if (cells.Count >= 2 && cells.All(v => v >= 2 && v <= 5))
+            {
+                sample.Cells = cells.Count;
+                sample.MinCell = cells.Min();
+            }
+
+            sample.GpsFix = (int) gpsstatus;
+            sample.Satellites = (int) satcount;
+            sample.Hdop = gpshdop;
+            sample.Ekf = ekfstatus;
+            sample.Vibration = Math.Max(vibex, Math.Max(vibey, vibez));
+            sample.Clipping = (long) vibeclip0 + vibeclip1 + vibeclip2;
+            sample.LinkQuality = linkqualitygcs;
+            sample.Failsafe = failsafe;
+
+            return sample;
+        }
 
         //Time in Air converted to min.sec format for easier reading
         [DisplayText("Time in Air (min.sec)")]
@@ -1378,11 +1556,8 @@ namespace MissionPlanner
         public double battery_voltage
         {
             get => _battery_voltage;
-            set
-            {
-                if (_battery_voltage == 0) _battery_voltage = value;
-                _battery_voltage = value * 0.4f + _battery_voltage * 0.6f;
-            }
+            // the latest reading as the autopilot sends it, as for the other batteries
+            set => _battery_voltage = value;
         }
 
         [GroupText("Battery")]
@@ -1660,11 +1835,8 @@ namespace MissionPlanner
         public double battery_voltage2
         {
             get => _battery_voltage2;
-            set
-            {
-                if (_battery_voltage2 == 0) _battery_voltage2 = value;
-                _battery_voltage2 = value * 0.4f + _battery_voltage2 * 0.6f;
-            }
+            // the latest reading as the autopilot sends it, as for the other batteries
+            set => _battery_voltage2 = value;
         }
 
         [GroupText("Position")]
@@ -1738,7 +1910,8 @@ namespace MissionPlanner
                         {
                             // these fields types stand alone
                             if (a.Value.command == (ushort)MAVLink.MAV_CMD.FENCE_CIRCLE_EXCLUSION ||
-                                a.Value.command == (ushort)MAVLink.MAV_CMD.FENCE_CIRCLE_INCLUSION)
+                                a.Value.command == (ushort)MAVLink.MAV_CMD.FENCE_CIRCLE_INCLUSION ||
+                                a.Value.command == (ushort)MAVLink.MAV_CMD.FENCE_HOME_CIRCLE_INCLUSION)
                                 return false;
 
                             if (count >= b.Value.param1)
@@ -1769,6 +1942,20 @@ namespace MissionPlanner
                                     item.y / 1e7);
 
                                 var dist = lla.GetDistance(Location);
+                                if (dist > item.param1)
+                                    return 0;
+                                disttotal = (float)Math.Min(item.param1 - dist, disttotal);
+                            }
+                            else if (item.command == (ushort)MAVLink.MAV_CMD.FENCE_HOME_CIRCLE_INCLUSION)
+                            {
+                                // centred on home, not on the item's lat/lng.  Without home the
+                                // distance is unknown (and ArduPilot won't load this fence), so
+                                // report 0 rather than leaving a large, falsely safe value
+                                var home = HomeLocation;
+                                if (home == null || home.Lat == 0 && home.Lng == 0)
+                                    return 0;
+
+                                var dist = home.GetDistance(Location);
                                 if (dist > item.param1)
                                     return 0;
                                 disttotal = (float)Math.Min(item.param1 - dist, disttotal);
@@ -1846,7 +2033,8 @@ namespace MissionPlanner
                     foreach (var sublist in list)
                         foreach (var mavlinkFencePointT in sublist)
                         {
-                            if (mavlinkFencePointT.Value.command == (ushort)MAVLink.MAV_CMD.FENCE_CIRCLE_INCLUSION)
+                            if (mavlinkFencePointT.Value.command == (ushort)MAVLink.MAV_CMD.FENCE_CIRCLE_INCLUSION ||
+                                mavlinkFencePointT.Value.command == (ushort)MAVLink.MAV_CMD.FENCE_HOME_CIRCLE_INCLUSION)
                                 continue;
                             var pathpoint = new PointLatLngAlt(mavlinkFencePointT.Value.x / 1e7,
                                 mavlinkFencePointT.Value.y / 1e7);
@@ -2015,30 +2203,12 @@ namespace MissionPlanner
         [GroupText("Telem")]
         [DisplayFieldName("localsnrdb.Field")]
         [DisplayText("Sik Radio snr")]
-        public float localsnrdb
-        {
-            get
-            {
-                if (lastrssi.AddSeconds(1) > DateTime.Now) return _localsnrdb;
-                lastrssi = DateTime.Now;
-                _localsnrdb = (rssi - noise) / 1.9f * 0.5f + _localsnrdb * 0.5f;
-                return _localsnrdb;
-            }
-        }
+        public float localsnrdb => (rssi - noise) / 1.9f;
 
         [GroupText("Telem")]
         [DisplayFieldName("remotesnrdb.Field")]
         [DisplayText("Sik Radio remote snr")]
-        public float remotesnrdb
-        {
-            get
-            {
-                if (lastremrssi.AddSeconds(1) > DateTime.Now) return _remotesnrdb;
-                lastremrssi = DateTime.Now;
-                _remotesnrdb = (remrssi - remnoise) / 1.9f * 0.5f + _remotesnrdb * 0.5f;
-                return _remotesnrdb;
-            }
-        }
+        public float remotesnrdb => (remrssi - remnoise) / 1.9f;
 
         [GroupText("Telem")]
         [DisplayFieldName("DistRSSIRemain.Field")]
@@ -2204,6 +2374,10 @@ namespace MissionPlanner
         [GroupText("EKF")] public float ekfposvert { get; set; }
 
         [GroupText("EKF")] public float ekfteralt { get; set; }
+
+        [GroupText("EKF")][DisplayText("EKF horizontal position accuracy (m)")] public float ekfposhoracc { get; set; }
+
+        [GroupText("EKF")][DisplayText("EKF vertical position accuracy (m)")] public float ekfposvertacc { get; set; }
 
         [GroupText("PID")] public float pidff { get; set; }
 
@@ -2380,6 +2554,12 @@ namespace MissionPlanner
 
         private void Parent_OnPacketReceived(object sender, MAVLink.MAVLinkMessage mavLinkMessage)
         {
+            // the vehicle's clock, which times the distance and the time in the air: a live link sets it only for the
+            // selected vehicle as it reads, so every other one's is set by its own packets (a log playing sets all)
+            if (mavLinkMessage.sysid == parent.sysid && mavLinkMessage.compid == parent.compid &&
+                parent.parent != null && !parent.parent.logreadmode)
+                datetime = DateTime.Now;
+
             if (mavLinkMessage.sysid == parent.sysid && mavLinkMessage.compid == parent.compid
                 || mavLinkMessage.msgid == (uint)MAVLink.MAVLINK_MSG_ID.RADIO // propagate the RADIO/RADIO_STATUS message across all devices on this link
                 || mavLinkMessage.msgid == (uint)MAVLink.MAVLINK_MSG_ID.RADIO_STATUS
@@ -2749,10 +2929,41 @@ namespace MissionPlanner
                         }
 
                         break;
+                    case (uint)MAVLink.MAVLINK_MSG_ID.ESTIMATOR_STATUS:
                     case (uint)MAVLink.MAVLINK_MSG_ID.EKF_STATUS_REPORT:
 
                         {
-                            var ekfstatusm = mavLinkMessage.ToStructure<MAVLink.mavlink_ekf_status_report_t>();
+                            MAVLink.mavlink_ekf_status_report_t ekfstatusm;
+                            // ESTIMATOR_STATUS's accelerometer error flag has no EKF_STATUS_REPORT equivalent
+                            var estimatoraccelerror = false;
+                            if (mavLinkMessage.msgid == (uint)MAVLink.MAVLINK_MSG_ID.EKF_STATUS_REPORT)
+                            {
+                                ekfstatusm = mavLinkMessage.ToStructure<MAVLink.mavlink_ekf_status_report_t>();
+                                lastekfstatusreport = mavLinkMessage.rxtime;
+                            }
+                            else
+                            {
+                                var estimatorstatus = mavLinkMessage.ToStructure<MAVLink.mavlink_estimator_status_t>();
+                                ekfposhoracc = estimatorstatus.pos_horiz_accuracy;
+                                ekfposvertacc = estimatorstatus.pos_vert_accuracy;
+
+                                // ArduPilot sends EKF_STATUS_REPORT and may also send
+                                // ESTIMATOR_STATUS (PX4 sends only the latter); both carry
+                                // the same test ratios, so prefer EKF_STATUS_REPORT. In a log
+                                // without timestamps (.rlog) every rxtime is DateTime.MinValue,
+                                // so there any EKF_STATUS_REPORT counts as recent.
+                                // Read it once: ResetInternals() can null it from the UI thread
+                                var lastekf = lastekfstatusreport;
+                                if (lastekf.HasValue)
+                                {
+                                    var sinceekfstatusreport = mavLinkMessage.rxtime - lastekf.Value;
+                                    if (sinceekfstatusreport >= TimeSpan.Zero && sinceekfstatusreport < TimeSpan.FromSeconds(5))
+                                        break;
+                                }
+
+                                ekfstatusm = EkfStatusReportFromEstimatorStatus(estimatorstatus);
+                                estimatoraccelerror = (estimatorstatus.flags & (ushort)MAVLink.ESTIMATOR_STATUS_FLAGS.ESTIMATOR_ACCEL_ERROR) != 0;
+                            }
 
                             // > 1, between 0-1 typical > 1 = reject measurement - red
                             // 0.5 > amber
@@ -2840,6 +3051,12 @@ namespace MissionPlanner
                                         log.Info("EKF red uninit " + (MAVLink.EKF_STATUS_FLAGS)ekfstatusm.flags);
                                     }
                                 }
+                            }
+
+                            if (estimatoraccelerror)
+                            {
+                                ekfstatus = 1;
+                                messageHigh = Strings.ERROR + " " + Strings.ekf_accel_error;
                             }
                         }
 
@@ -2984,6 +3201,10 @@ namespace MissionPlanner
                                     timeSinceArmInAir = 0;
                                 }
 
+                                var wasArmed = armed;
+                                var firstHeartbeat = !_heartbeatSeen;
+                                _heartbeatSeen = true;
+
                                 armed = newarmed;
 
                                 // saftey switch
@@ -3039,9 +3260,29 @@ namespace MissionPlanner
                                 {
                                     log.Error(ex);
                                 }
+
+                                // a flight starts as the vehicle arms (or is first heard armed), with its mode
+                                if (armed && !wasArmed)
+                                    StartFlight(firstHeartbeat);
+                                else if (!armed && wasArmed)
+                                    EndFlight("disarmed");
                             }
                         }
 
+
+                        break;
+                    case (uint)MAVLink.MAVLINK_MSG_ID.STATUSTEXT:
+                        {
+                            // the flight's alerts, from the first part of each text
+                            var flight = _flight;
+                            if (flight != null)
+                            {
+                                var text = mavLinkMessage.ToStructure<MAVLink.mavlink_statustext_t>();
+                                if (text.chunk_seq == 0)
+                                    flight.AddMessage(text.severity,
+                                        Encoding.ASCII.GetString(text.text).TrimEnd('\0'));
+                            }
+                        }
 
                         break;
                     case (uint)MAVLink.MAVLINK_MSG_ID.SYS_STATUS:
@@ -4350,7 +4591,6 @@ namespace MissionPlanner
                     case (uint)MAVLink.MAVLINK_MSG_ID.SENSOR_OFFSETS:
                     case (uint)MAVLink.MAVLINK_MSG_ID.ENCAPSULATED_DATA:
                     case (uint)MAVLink.MAVLINK_MSG_ID.DATA_TRANSMISSION_HANDSHAKE:
-                    case (uint)MAVLink.MAVLINK_MSG_ID.STATUSTEXT:
                     case (uint)MAVLink.MAVLINK_MSG_ID.REQUEST_DATA_STREAM:
                     case (uint)MAVLink.MAVLINK_MSG_ID.ALTITUDE:
                     case (uint)MAVLink.MAVLINK_MSG_ID.DEBUG_VECT:
@@ -4378,7 +4618,6 @@ namespace MissionPlanner
                     case (uint)MAVLink.MAVLINK_MSG_ID.ATTITUDE_TARGET:
                     case (uint)MAVLink.MAVLINK_MSG_ID.LOG_REQUEST_LIST:
                     case (uint)MAVLink.MAVLINK_MSG_ID.WIND_COV:
-                    case (uint)MAVLink.MAVLINK_MSG_ID.ESTIMATOR_STATUS:
                     case (uint)MAVLink.MAVLINK_MSG_ID.TERRAIN_DATA:
                     case (uint)MAVLink.MAVLINK_MSG_ID.ODOMETRY:
                     case (uint)MAVLink.MAVLINK_MSG_ID.PING:
@@ -4413,6 +4652,36 @@ namespace MissionPlanner
                         break;
                 }
             }
+        }
+
+        /// <summary>
+        /// Convert an ESTIMATOR_STATUS to the equivalent EKF_STATUS_REPORT.
+        /// The innovation test ratios have the same meaning in both.
+        /// </summary>
+        private static MAVLink.mavlink_ekf_status_report_t EkfStatusReportFromEstimatorStatus(
+            MAVLink.mavlink_estimator_status_t estimatorstatus)
+        {
+            // flag bits 1 to 512 have the same meaning in both messages
+            var flags = (ushort)(estimatorstatus.flags & 0x3ff);
+            if ((estimatorstatus.flags & (ushort)MAVLink.ESTIMATOR_STATUS_FLAGS.ESTIMATOR_GPS_GLITCH) != 0)
+                flags |= (ushort)MAVLink.EKF_STATUS_FLAGS.EKF_GPS_GLITCHING;
+            // ESTIMATOR_UNINITIALIZED, proposed in mavlink/mavlink#2663 and not yet in the
+            // generated MAVLink library; use the generated enum once it is
+            const ushort ESTIMATOR_UNINITIALIZED = 4096;
+            if ((estimatorstatus.flags & ESTIMATOR_UNINITIALIZED) != 0)
+                flags |= (ushort)MAVLink.EKF_STATUS_FLAGS.EKF_UNINITIALIZED;
+
+            // a ratio is NaN when its measurement is not being fused
+            float ratio(float value) => float.IsNaN(value) || float.IsInfinity(value) ? 0 : value;
+
+            return new MAVLink.mavlink_ekf_status_report_t(
+                ratio(estimatorstatus.vel_ratio),
+                ratio(estimatorstatus.pos_horiz_ratio),
+                ratio(estimatorstatus.pos_vert_ratio),
+                ratio(estimatorstatus.mag_ratio),
+                ratio(estimatorstatus.hagl_ratio),
+                flags,
+                ratio(estimatorstatus.tas_ratio));
         }
 
         [GroupText("AHRS2")]
@@ -4497,6 +4766,7 @@ namespace MissionPlanner
         {
             lock (this)
             {
+                lastekfstatusreport = null;
                 mode = "Unknown";
                 _mode = 99999;
                 messages = new List<(DateTime time, string message, byte severity)>();
@@ -4509,7 +4779,8 @@ namespace MissionPlanner
                 datetime = DateTime.MinValue;
                 battery_usedmah = 0;
                 _lastcurrent = DateTime.MinValue;
-                distTraveled = 0;
+                _distTraveled = 0;
+                _distTraveledTime = DateTime.MinValue;
                 timeInAir = 0;
                 version = new Version();
                 voltageflag = (uint)MAVLink.MAV_POWER_STATUS.USB_CONNECTED;
@@ -4738,24 +5009,11 @@ namespace MissionPlanner
                             linkqualitygcs = 100;
                     }
 
+                    CountDistanceTraveled();
+
                     if (datetime.Second != lastsecondcounter.Second)
                     {
                         lastsecondcounter = datetime;
-
-                        if (lastpos.Lat != 0 && lastpos.Lng != 0 && armed && lat != 0 && lng != 0 && gpsstatus >= 3)
-                        {
-                            if (mavinterface.BaseStream != null && !mavinterface.BaseStream.IsOpen &&
-                                !mavinterface.logreadmode)
-                                distTraveled = 0;
-
-                            distTraveled += (float)lastpos.GetDistance(new PointLatLngAlt(lat, lng, 0, "")) *
-                                            multiplierdist;
-                            lastpos = new PointLatLngAlt(lat, lng, 0, "");
-                        }
-                        else
-                        {
-                            lastpos = new PointLatLngAlt(lat, lng, 0, "");
-                        }
 
                         // throttle is up, or groundspeed is > 3 m/s
                         if ((ch3percent > 12 || _groundspeed > 3.0) && armed)
@@ -4767,6 +5025,8 @@ namespace MissionPlanner
                         if (!gotwind)
                             dowindcalc();
                     }
+
+                    SampleFlight();
 
                     // re-request streams
                     if (!(lastdata.AddSeconds(8) > DateTime.Now) && mavinterface.BaseStream != null &&

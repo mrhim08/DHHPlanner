@@ -43,7 +43,6 @@ using Flurl.Util;
 using Org.BouncyCastle.Bcpg;
 using log4net.Repository.Hierarchy;
 using System.Numerics;
-using System.Runtime.Remoting.Metadata.W3cXsd2001;
 using static MAVLink;
 using DroneCAN;
 
@@ -72,6 +71,9 @@ namespace MissionPlanner
             public abstract Image disconnect { get; }
             public abstract Image bg { get; }
             public abstract Image wizard { get; }
+
+            /// <summary>The menu bar's color, under <see cref="bg"/> where there is one.</summary>
+            public virtual Color bgcolor => SystemColors.MenuBar;
         }
 
 
@@ -194,9 +196,12 @@ namespace MissionPlanner
                     if (File.Exists($"{running_directory}light_icon_background.png"))
                         return Image.FromFile($"{running_directory}light_icon_background.png");
                     else
-                        return global::MissionPlanner.Properties.Resources.bgdark;
+                        // a plain color (bgcolor)
+                        return null;
                 }
             }
+
+            public override Color bgcolor => Color.FromArgb(32, 32, 32);
 
             public override Image wizard
             {
@@ -806,6 +811,12 @@ namespace MissionPlanner
                 }
             };
 
+            // the joystick beside the GPS, shown while one is plugged in; the vehicle's controls fit in what it leaves
+            _joystickButton = new ToolStripJoystickButton();
+            MainMenu.Items.Insert(MainMenu.Items.IndexOf(toolStripVehicleState) + 1, _joystickButton);
+            _joystickButton.AvailableChanged += (joystickSender, joystickArgs) => toolStripVehicleState.Refit();
+            JoystickDevices.Start(this);
+
             _connectionControl.ShowLinkStats += (sender, e) => ShowConnectionStatsForm();
             srtm.datadirectory = $"{Settings.GetDataDirectory()}srtm";
 
@@ -885,6 +896,9 @@ namespace MissionPlanner
             }
 
             MissionPlanner.Utilities.Tracking.cid = new Guid(Settings.Instance["guid"].ToString());
+
+            // the vehicles' flights in the usage statistics
+            FlightTracking.Start();
 
             if (splash != null)
             {
@@ -1277,9 +1291,16 @@ namespace MissionPlanner
 
             displayicons = icons;
 
-            MainMenu.BackColor = SystemColors.MenuBar;
+            MainMenu.BackColor = displayicons.bgcolor;
+            // the frame's rows over the bar in its new color (PaintCaptionSeam)
+            if (IsHandleCreated && !MONO)
+                RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, RDW_FRAME | RDW_INVALIDATE);
 
             MainMenu.BackgroundImage = displayicons.bg;
+
+            // the connection's box on the bar in the bar's color
+            if (_connectionControl != null)
+                _connectionControl.BackColor = displayicons.bgcolor;
 
             // Use new unified icons with theme recoloring
             MenuFlightData.Image = ThemeManager.RecolorMenuIcon(Properties.Resources.icon_fly);
@@ -1419,6 +1440,7 @@ namespace MissionPlanner
 
         // the read a device's notifications set off
         private System.Windows.Forms.Timer _serialportsSettle;
+        private ToolStripJoystickButton _joystickButton;
 
         /// <summary>The port list, read on this thread: at startup, before the window shows.</summary>
         private void PopulateSerialportList()
@@ -1696,6 +1718,9 @@ namespace MissionPlanner
 
             // the background parameter downloads of this link's vehicles stop with it
             VehicleParamLoader.Instance.Reset(comPort);
+
+            // and their flights going on end
+            FlightTracking.EndFlights(comPort, "disconnected");
 
             // Reset auto-connect flag so it can try again on next plug-in
             _usbAutoConnect?.ResetState();
@@ -2387,6 +2412,9 @@ namespace MissionPlanner
 
             log.Info("MainV2_FormClosing");
 
+            // the flights going on end before their links close
+            FlightTracking.Stop();
+
             MAVLinkInterface.ParamWritten -= OnParamWritten;
             _paramToastTimer.Stop();
 
@@ -2450,6 +2478,10 @@ namespace MissionPlanner
 
             log.Info("stop WarningEngine");
             Warnings.WarningEngine.Stop();
+
+            log.Info("stop CoT output");
+            // its last messages mark each track stale, so TAK greys them out now, not when they expire
+            CotSender.Current?.Stop();
 
             log.Info("stop GStreamer");
             GCSViews.FlightData.StopHudGStreamer();
@@ -3746,9 +3778,16 @@ namespace MissionPlanner
             OnNextIdle(() =>
             {
                 Reveal();
+                // the FLY screen's saved splits again if the window laid it out again before showing it
+                FlightData?.ReapplySplitsIfResized();
 
                 if (_loadPlugins)
-                    OnNextIdle(LoadPlugins);
+                    OnNextIdle(() =>
+                    {
+                        LoadPlugins();
+                        // and if a plugin's controls did
+                        FlightData?.ReapplySplitsIfResized();
+                    });
             });
         }
 
@@ -4359,6 +4398,8 @@ namespace MissionPlanner
                     }
 
                     var joy = JoystickBase.Create(() => MainV2.comPort);
+                    // the type given, not the one last saved for
+                    joy.LoadConfig(JoystickBase.ConfigTypeFor(MainV2.comPort.MAV.cs.firmware), cmds["joy"]);
 
                     if (joy.start(cmds["joy"]))
                     {
@@ -4897,7 +4938,7 @@ namespace MissionPlanner
         [KeyboardShortcut(Keys.Control | Keys.W, "Open the propagation settings")]
         private void ShortcutPropagation()
         {
-            new PropagationSettings().Show();
+            PropagationSettings.ShowWindow();
         }
 
         [KeyboardShortcut(Keys.Control | Keys.Z, "Ask the camera for its information and start its video stream")]
@@ -4941,10 +4982,10 @@ namespace MissionPlanner
             CustomMessageBox.Show("Done MAV_ACTION_STORAGE_WRITE");
         }
 
-        [KeyboardShortcut(Keys.Control | Keys.J, "Open the DevOps tools")]
-        private void ShortcutDevops()
+        [KeyboardShortcut(Keys.Control | Keys.J, "Open the joystick setup")]
+        private void ShortcutJoystick()
         {
-            new DevopsUI().ShowUserControl();
+            JoystickSetup.Open();
         }
 
         public void changelanguage(CultureInfo ci)
@@ -5068,29 +5109,25 @@ namespace MissionPlanner
 
         private void CMB_baudrate_TextChanged(object sender, EventArgs e)
         {
-            if (!int.TryParse(_connectionControl.CMB_baudrate.Text, out comPortBaud))
+            // Text with no rate in it (empty while the box is filled at startup, or switching port types) leaves the
+            // rate as it was, without a message; a rate typed with other characters is cut down to its digits.
+            var text = _connectionControl.CMB_baudrate.Text ?? "";
+            var digits = new string(text.Where(char.IsDigit).ToArray());
+            int baud;
+            if (digits.Length == 0 || !int.TryParse(digits, out baud) || baud <= 0)
+                return;
+
+            if (digits != text)
             {
-                CustomMessageBox.Show(Strings.InvalidBaudRate, Strings.ERROR);
+                // raises this again with the digits alone
+                _connectionControl.CMB_baudrate.Text = digits;
                 return;
             }
 
-            var sb = new StringBuilder();
-            int baud = 0;
-            for (int i = 0; i < _connectionControl.CMB_baudrate.Text.Length; i++)
-                if (char.IsDigit(_connectionControl.CMB_baudrate.Text[i]))
-                {
-                    sb.Append(_connectionControl.CMB_baudrate.Text[i]);
-                    baud = baud * 10 + _connectionControl.CMB_baudrate.Text[i] - '0';
-                }
-
-            if (_connectionControl.CMB_baudrate.Text != sb.ToString())
-            {
-                _connectionControl.CMB_baudrate.Text = sb.ToString();
-            }
-
+            comPortBaud = baud;
             try
             {
-                if (baud > 0 && comPort.BaseStream.BaudRate != baud)
+                if (comPort.BaseStream.BaudRate != baud)
                     comPort.BaseStream.BaudRate = baud;
             }
             catch (Exception)
@@ -5334,6 +5371,75 @@ namespace MissionPlanner
             }
 
             base.WndProc(ref m);
+
+            // the frame painted: its rows over the menu bar painted again in the bar's color
+            if (m.Msg == WM_NCPAINT || m.Msg == WM_NCACTIVATE)
+                PaintCaptionSeam();
+        }
+
+        private const int WM_NCPAINT = 0x0085;
+        private const int WM_NCACTIVATE = 0x0086;
+        private const uint RDW_INVALIDATE = 0x0001, RDW_FRAME = 0x0400;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RECT
+        {
+            public int Left, Top, Right, Bottom;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetWindowDC(IntPtr hwnd);
+
+        [DllImport("user32.dll")]
+        private static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
+
+        [DllImport("user32.dll")]
+        private static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
+
+        [DllImport("user32.dll")]
+        private static extern bool RedrawWindow(IntPtr hwnd, IntPtr rect, IntPtr region, uint flags);
+
+        /// <summary>
+        /// Windows stretches the window of a program that isn't DPI aware (this one) at a display scaling over 100%, and
+        /// the stretch takes in the row of the window's own frame just above the client, which Windows draws lighter
+        /// under the dark caption: a light line showed between the title bar and the menu bar. The frame's rows over the
+        /// client are painted in the menu bar's color after Windows paints the frame, so that line is the bar's.
+        /// </summary>
+        private void PaintCaptionSeam()
+        {
+            if (MONO || !IsHandleCreated || WindowState == FormWindowState.Minimized)
+                return;
+
+            try
+            {
+                RECT window;
+                if (!GetWindowRect(Handle, out window))
+                    return;
+
+                var client = PointToScreen(Point.Empty);
+                int x = client.X - window.Left, y = client.Y - window.Top;
+                // no frame over the client (full screen)
+                if (y < 2)
+                    return;
+
+                var dc = GetWindowDC(Handle);
+                if (dc == IntPtr.Zero)
+                    return;
+                try
+                {
+                    using (var g = Graphics.FromHdc(dc))
+                    using (var bar = new SolidBrush(MainMenu.BackColor))
+                        g.FillRectangle(bar, x, y - 2, ClientSize.Width, 2);
+                }
+                finally
+                {
+                    ReleaseDC(Handle, dc);
+                }
+            }
+            catch (Exception ex)
+            {
+                log.Debug(ex);
+            }
         }
 
         const int DBT_DEVTYP_PORT = 0x00000003;
@@ -5400,16 +5506,15 @@ namespace MissionPlanner
                 {
                     try
                     {
+                        // the bar's color shows through, or its picture where the icon set has one
                         item.BackColor = Color.Transparent;
-                        item.BackgroundImage = displayicons.bg; //.BackColor = Color.Black;
+                        item.BackgroundImage = displayicons.bg;
                     }
                     catch
                     {
                     }
                 }
             }
-            //MainMenu.BackColor = Color.Black;
-            //MainMenu.BackgroundImage = MissionPlanner.Properties.Resources.bgdark;
         }
 
         private void fullScreenToolStripMenuItem_Click(object sender, EventArgs e)
