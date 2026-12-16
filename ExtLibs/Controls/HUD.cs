@@ -359,26 +359,46 @@ namespace MissionPlanner.Controls
         {
             log.Info("HUD Dispose");
 
-            if (opengl)
+            // A GL call without a current context can crash the process. The finalizer thread has none, and
+            // without a handle MakeCurrent would create one, so GL is only used when disposing with a handle.
+            if (disposing)
             {
-                foreach (character texid in _texture)
+                if (opengl && IsHandleCreated)
                 {
-                    if (texid != null && texid.gltextureid != 0)
-                        GL.DeleteTexture(texid.gltextureid);
+                    try
+                    {
+                        // Deleting a texture needs a current context, and MakeCurrent does not fail
+                        // when the HUD has no real context, so check before using GL
+                        MakeCurrent();
+
+                        if (OpenTK.Graphics.GraphicsContext.CurrentContext != null)
+                        {
+                            foreach (character texid in _texture)
+                            {
+                                if (texid != null && texid.gltextureid != 0)
+                                    GL.DeleteTexture(texid.gltextureid);
+                            }
+
+                            this._texture = new character[_texture.Length];
+
+                            foreach (character texid in charDict.Values)
+                            {
+                                if (texid.gltextureid != 0)
+                                    GL.DeleteTexture(texid.gltextureid);
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        // Closing the app must not fail because of GL cleanup
+                        log.Error(ex);
+                    }
                 }
 
-                this._texture = new character[_texture.Length];
-
-                foreach (character texid in charDict.Values)
-                {
-                    if (texid.gltextureid != 0)
-                        GL.DeleteTexture(texid.gltextureid);
-                }
+                foreach (var icon in iconCache.Values)
+                    icon.Dispose();
+                iconCache.Clear();
             }
-
-            foreach (var icon in iconCache.Values)
-                icon.Dispose();
-            iconCache.Clear();
 
             base.Dispose(disposing);
         }
