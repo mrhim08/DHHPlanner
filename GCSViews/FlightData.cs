@@ -6406,21 +6406,25 @@ namespace MissionPlanner.GCSViews
             POI.POISave();
         }
 
-        /// <summary>The tabs on each side kept in their order, and those removed, as they are now.</summary>
+        /// <summary>The old list of the tabs under the HUD, for plugins; the user's arrangement isn't touched.</summary>
         public void saveTabControlActions()
         {
-            SaveTabs();
+            // a plugin calls this at start-up, before the DHH tab is added: kept then, the order would miss it
+            SaveTabs(false);
         }
 
         // The tabs kept as the user leaves them (TabArrangement reads them back), and the + shown if any were removed.
         // The old list of the tabs under the HUD is written too, for plugins (OpenDroneID asks for a restart while it is
         // missing); nothing here reads it.
-        private void SaveTabs()
+        private void SaveTabs(bool arrangement = true)
         {
             Settings.Instance["tabcontrolactions"] = TabArrangement.Join(_themedTabStrip.TabPages.Select(a => a.Name));
-            Settings.Instance[SettingsKeyHudTabs] = TabArrangement.Join(_themedTabStrip.TabPages.Select(a => a.Name));
-            Settings.Instance[SettingsKeyMapTabs] = TabArrangement.Join(_mapTabStrip.TabPages.Select(a => a.Name));
-            Settings.Instance[SettingsKeyRemovedTabs] = TabArrangement.Join(RemovedTabs().Select(a => a.Name));
+            if (arrangement)
+            {
+                Settings.Instance[SettingsKeyHudTabs] = TabArrangement.Join(_themedTabStrip.TabPages.Select(a => a.Name));
+                Settings.Instance[SettingsKeyMapTabs] = TabArrangement.Join(_mapTabStrip.TabPages.Select(a => a.Name));
+                Settings.Instance[SettingsKeyRemovedTabs] = TabArrangement.Join(RemovedTabs().Select(a => a.Name));
+            }
             UpdateAddButtons();
             try
             {

@@ -68,7 +68,8 @@ Each has a test in `MissionPlannerTests/` (the files below); after a merge, chec
 - **Click on a waypoint to go there is off by default**: `Map2DSettings.ClickWaypointGoThere` and the Reset in
   `Map2DSettingsDialog`. (`Controls/Map2DSettingsTests.cs`)
 - **The DHH tab is first under the HUD at first**: `"tabDHH"` first in `FlightData.HudTabDefaults`; a saved order is not
-  forced. `DHHPanel` writes no tab setting. (`Utilities/DhhTabDefaultsTests.cs`)
+  forced. `DHHPanel` writes no tab setting, and `FlightData.saveTabControlActions()` (called by plugins) creates no
+  `FlightData_*Tabs` key. (`Utilities/DhhTabSaveTests.cs`) (`Utilities/DhhTabDefaultsTests.cs`)
 - **A joystick never starts from another vehicle type's file**: `JoystickBase.LoadConfig` never takes another type's
   file, the file with no type included (it is Other vehicles'); with none it uses the defaults (`NewestSaved` is only
   for `DefaultConfigType`). The joystick page follows the vehicle's type whenever the joystick is not enabled and
