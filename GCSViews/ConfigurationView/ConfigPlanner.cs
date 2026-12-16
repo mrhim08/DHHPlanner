@@ -202,7 +202,9 @@ namespace MissionPlanner.GCSViews.ConfigurationView
             table.SetColumnSpan(CMB_osdcolor, 2);
 
             var options = CreateCheckGrid(1, CHK_beta, CHK_startFullscreen, CHK_Password, CHK_AutoParamCommit,
-                chk_slowMachine, CHK_flightSummary, chk_analytics);
+                chk_slowMachine, CHK_flightSummary);
+            // DHHPlanner sends no statistics, so there is nothing to opt out of
+            chk_analytics.Visible = false;
             options.Margin = new Padding(0, 6, 0, 0);
             table.Controls.Add(options, 0, 4);
             table.SetColumnSpan(options, 3);
@@ -295,7 +297,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
         }
 
         /// <summary>
-        /// Reset: once confirmed, TitanPlanner closes and starts again with the settings in use (the
+        /// Reset: once confirmed, DHHPlanner closes and starts again with the settings in use (the
         /// current profile's) back to their defaults, as at a first launch (Program.RestartResettingSettings).
         /// </summary>
         private void ResetAllSettings()
@@ -303,7 +305,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
             var profile = Settings.CurrentConfigName;
             var question = "Reset all settings to their defaults" +
                            (profile != "Default" ? " in the '" + profile + "' profile" : "") +
-                           "?\n\nTitanPlanner will close and start again.";
+                           "?\n\nDHHPlanner will close and start again.";
             if (CustomMessageBox.Show(question, "Reset All Settings", MessageBoxButtons.YesNo) != (int) DialogResult.Yes)
                 return;
 
@@ -747,8 +749,6 @@ namespace MissionPlanner.GCSViews.ConfigurationView
             CMB_raterc.Text = MainV2.comPort.MAV.cs.raterc.ToString();
             CMB_ratestatus.Text = MainV2.comPort.MAV.cs.ratestatus.ToString();
             CMB_ratesensors.Text = MainV2.comPort.MAV.cs.ratesensors.ToString();
-
-            SetCheckboxFromConfig("analyticsoptout", chk_analytics);
 
             SetCheckboxFromConfig("CHK_GDIPlus", CHK_GDIPlus);
 
@@ -1420,12 +1420,6 @@ namespace MissionPlanner.GCSViews.ConfigurationView
             {
                 Vario.Start();
             }
-        }
-
-        private void chk_analytics_CheckedChanged(object sender, EventArgs e)
-        {
-            Tracking.OptOut = chk_analytics.Checked;
-            Settings.Instance["analyticsoptout"] = chk_analytics.Checked.ToString();
         }
 
         private void CHK_beta_CheckedChanged(object sender, EventArgs e)

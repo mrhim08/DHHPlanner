@@ -622,7 +622,6 @@
             resources.ApplyResources(this.chk_analytics, "chk_analytics");
             this.chk_analytics.Name = "chk_analytics";
             this.chk_analytics.UseVisualStyleBackColor = true;
-            this.chk_analytics.CheckedChanged += new System.EventHandler(this.chk_analytics_CheckedChanged);
             // 
             // CHK_beta
             // 

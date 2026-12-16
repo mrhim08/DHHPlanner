@@ -207,7 +207,7 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
   Planner's Map & Display group and keeps its setting keys, whose designer controls are left unshown) and
   `Controls/Map2DSettings` for its own (wind, mission progress, the position and its coordinates, Double-click to go
   there, Click on a waypoint to go there: `FlightData.WaypointAt` / `GoToWaypoint`, set current then Auto after
-  `Common.MessageShowAgain`). Under the map is a second `ThemedTabStrip` (`_mapTabStrip`): its tabs, a `Closable`
+  `Common.MessageShowAgain`; off by default in DHHPlanner). Under the map is a second `ThemedTabStrip` (`_mapTabStrip`): its tabs, a `Closable`
   `Controls/FlatTabs`, are in the designer's `panel1`, whose `tableMap` row grows with the rows they wrap onto
   (`FlatTabs.PreferredHeight`; there is no overflow menu), and its pages in `splitContainer1`'s lower pane, open while a
   tab is (`FlightData.UpdateSplitContainerLayout`). Both strips hold the screen's tabs (`TabListOriginal`, Live Data
@@ -217,7 +217,8 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
   from `FlightData_HudTabs`, `FlightData_MapTabs` and `FlightData_RemovedTabs`, and the one open under the map is
   `FlightData_MapTabOpen`. Until they are kept (a new install, an upgrade) each side is `FlightData.HudTabDefaults` /
   `MapTabDefaults` with the 3D map open, and `RemovedTabDefaults` start removed; the old `tabcontrolactions` is
-  written for plugins but not read. Reset Tabs (a right-click off the tabs, `FlatTabs.EmptyRightClicked`) forgets
+  written for plugins but not read. DHHPlanner puts `tabDHH` first in `HudTabDefaults`; the DHH plugin's tab joins
+  `TabListOriginal` after the screen is built and `updateDisplayView()` arranges it, with no setting written. Reset Tabs (a right-click off the tabs, `FlatTabs.EmptyRightClicked`) forgets
   the four keys and keeps the defaults. A tab's page is started as it shows and stopped as it hides
   (`tabControl1_SelectedIndexChanged`, `TabShown` / `TabHidden`), not on every change of the other side.
   Live Data is a `MAVLinkFieldGraph` following several Status values (`FollowStatus(names, labels)`), kept under the
@@ -256,7 +257,7 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
   its page runs, as at the default 15.6 ms no wait is short enough for more than about 64 Hz. `Joystick/JoystickSetup`
   builds the whole page in Load (its timer only shows live values) and its rows choose with `ChoiceBox`, which makes a
   ComboBox only while open: a ComboBox per row (a native window holding every item) took seconds to create.
-  A configuration belongs to a vehicle type and a joystick (`JoystickBase.LoadConfig`, files `joystickaxis<type>-<joystick>.xml` and `joystickbuttons...`, `ConfigFileName`); upstream's one per type (`joystickaxisArduPlane.xml`, no joystick) is read for a joystick without its own and never written, so a Mission Planner data folder still works. A vehicle reads Copter until its heartbeat, so the type is the connected vehicle's (`VehicleConfigType`), else the one last saved for (`joystick_config_type`). `JoystickSetup.Open` keeps one window, and the page edits the same `MainV2.joystick` through Enable and Disable (`start` loads only for another joystick). The naming has tests in `MissionPlannerTests/ArduPilot/JoystickConfigFileTests.cs`. `Joystick/JoystickDevices` lists the joysticks after MainV2's `DeviceChanged` notifications (or `/dev/input` changing on Linux) on a worker thread, never by polling, for the window and the toolbar's `Controls/ToolStripJoystickButton` (after `toolStripVehicleState`, which `Refit`s around it; a picture box hosted on the bar, since a ToolStrip spends the first click on one of its own items activating the window while another is active; its menu and the GPS's are both `Controls/ToolbarIconMenu`, so the two icons open, close and look alike), which follows `JoystickBase.EnabledChanged` (raised by `start` and `clearRCOverride`) and enables through `JoystickSetup.ToggleEnabled`.
+  A configuration belongs to a vehicle type and a joystick (`JoystickBase.LoadConfig`, files `joystickaxis<type>-<joystick>.xml` and `joystickbuttons...`, `ConfigFileName`); upstream's one per type (`joystickaxisArduPlane.xml`, no joystick) is read for a joystick without its own and never written, so a Mission Planner data folder still works. With none for the type, `LoadConfig` starts from the defaults: never another vehicle type's file, nor the file with no type (that is the type Other vehicles'); only `DefaultConfigType` uses `NewestSaved`, for the type alone. `JoystickSetup.OpenConfigJoystick` loads again when the joystick or the connected vehicle's type differs from the one held, `FollowVehicle` goes to the connected vehicle's type whenever the joystick is not enabled and holds another (after Disable, or a joystick that stopped on its own), not only when the type changes, and Enable (`BUT_enable_Click`, also `ToggleEnabled` while the page is open) calls `FollowVehicle` before `start`, so it runs the connected vehicle's type without waiting for the timer. A vehicle reads Copter until its heartbeat, so the type is the connected vehicle's (`VehicleConfigType`), else the one last saved for (`joystick_config_type`). `JoystickSetup.Open` keeps one window, and the page edits the same `MainV2.joystick` through Enable and Disable (`start` loads only for another joystick). The naming has tests in `MissionPlannerTests/ArduPilot/JoystickConfigFileTests.cs`. `Joystick/JoystickDevices` lists the joysticks after MainV2's `DeviceChanged` notifications (or `/dev/input` changing on Linux) on a worker thread, never by polling, for the window and the toolbar's `Controls/ToolStripJoystickButton` (after `toolStripVehicleState`, which `Refit`s around it; a picture box hosted on the bar, since a ToolStrip spends the first click on one of its own items activating the window while another is active; its menu and the GPS's are both `Controls/ToolbarIconMenu`, so the two icons open, close and look alike), which follows `JoystickBase.EnabledChanged` (raised by `start` and `clearRCOverride`) and enables through `JoystickSetup.ToggleEnabled`.
 - **Multiple aircraft.** `Utilities/VehicleParamLoader` downloads the parameters of a link's other autopilots over
   MAVFTP after the connect, one at a time (`VehicleParamQueue`), never the selected one (the connect's or the switch's
   to load, so a cancel or Ctrl holds), off while `Suspend()` is held for commands and when the Planner setting
@@ -368,14 +369,17 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
   once a run, its message without paths, IPs or the user name), person-less under the `guid` setting's id, dropped on
   failure, the last ones given a second at exit. Nothing is sent while `Tracking.OptOut` (Config, Planner's opt-out,
   `analyticsoptout`) is set, and upstream's changes to its Google Analytics code don't apply here. `Tracking.AddEvent`
-  sends the app's own events.
+  sends the app's own events. DHHPlanner differs: `OptOut` is always true (`get => true; set { }`; the `analyticsoptout`
+  setting has no effect), so nothing is queued or sent, `ApiKey` is empty, and Config, Planner's opt-out box
+  (`chk_analytics`) is hidden.
 - **Flights.** `CurrentState` records each vehicle's flight (`GetFlight`, an `ExtLibs/ArduPilot/FlightRecord`) from
   the heartbeat that arms it (or the first one heard, `ArmedBeforeConnect`) to the one that disarms it, its link's
   vehicles cleared (`MAVList.Clear`, a reconnect) or a disconnect or exit (`FlightTracking.EndFlights`), and raises
   `FlightStarted` and `FlightEnded`. `UpdateCurrentSettings` samples it five times a second for the extremes; the time
   in the air, distance and battery used are what `timeSinceArmInAir`, `distTraveled` and the autopilot's mAh and Wh
   went up by, counts that start again with a new connection added up. The position is kept only for the distance
-  from home. `Utilities/FlightTracking` turns the events into `vehicle_armed` and `vehicle_disarmed` (linked by
+  from home. (DHHPlanner sends nothing: `Tracking.OptOut` is always true; the summary after a flight stays.)
+  `Utilities/FlightTracking` turns the events into `vehicle_armed` and `vehicle_disarmed` (linked by
   `flight_id`; not for a log playing, a vehicle on two links once) and, after one of a minute and 100 m, shows
   `FlightInfo.SummaryText` in `Common.MessageShowAgain`, whose Show me again is Config, Planner's **Show a flight
   summary on disarm** (`SHOWAGAIN_FlightSummary`). `FlightInfo` (what the vehicle is, its board without the serial

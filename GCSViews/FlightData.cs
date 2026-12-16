@@ -404,9 +404,10 @@ namespace MissionPlanner.GCSViews
         // Each side's tabs at first (a new install, an upgrade, Reset Tabs), in their order, the first under the HUD and
         // the 3D map open (of the two Actions tabs the display configuration shows one, the simple one in Basic). The
         // others start removed, for the + to add, but for any these don't name (a plugin's), at the end of the HUD's.
+        // DHHPlanner: tabDHH (the DHH plugin's tab) is first under the HUD.
         private static readonly string[] HudTabDefaults =
         {
-            "tabQuick", "tabActions", "tabActionsSimple", "tabVideo", "tabTuning", "tabStatus", "tabInspector",
+            "tabDHH", "tabQuick", "tabActions", "tabActionsSimple", "tabVideo", "tabTuning", "tabStatus", "tabInspector",
             "tabPagePreFlight", "tabScripts", "tabTLogs"
         };
 
@@ -2294,29 +2295,8 @@ namespace MissionPlanner.GCSViews
             }
         }
 
-        // the folder View Log last opened a log from, kept between runs
-        private const string ViewLogFolderSetting = "FlightData_ViewLogFolder";
-
-        // View Log: pick a log, then the UAV Log Viewer website, in a window of its own, opens it. The picker opens in the
-        // folder the last log came from (the log folder until there is one, or if that folder has gone)
+        // View Log: the planner's own log browser (DHHPlanner opens no website for it)
         private void BUT_logbrowse_Click(object sender, EventArgs e)
-        {
-            using (OpenFileDialog ofd = new OpenFileDialog())
-            {
-                ofd.Title = "View Log";
-                ofd.Filter = "Logs (*.bin, *.tlog)|*.bin;*.tlog|All files (*.*)|*.*";
-                var last = Settings.Instance[ViewLogFolderSetting];
-                ofd.InitialDirectory = !string.IsNullOrEmpty(last) && Directory.Exists(last) ? last : tlogdir;
-                if (ofd.ShowDialog() == DialogResult.OK && ofd.FileName != "")
-                {
-                    Settings.Instance[ViewLogFolderSetting] = Path.GetDirectoryName(ofd.FileName);
-                    LogViewerWindow.ShowLog(ofd.FileName);
-                }
-            }
-        }
-
-        // Review Log [Legacy]: the log browser View Log used to open
-        private void ReviewLogLegacy()
         {
             Form logbrowse = new LogBrowse();
             ThemeManager.ApplyThemeTo(logbrowse);
@@ -3941,13 +3921,11 @@ namespace MissionPlanner.GCSViews
                 new[]
                 {
                     new LogAction(BUT_logbrowse.Text,
-                        "Pick a log (.bin or .tlog) and open it in the UAV Log Viewer, in a window of its own",
+                        "Open a log in the planner's own log browser",
                         () => BUT_logbrowse_Click(BUT_logbrowse, EventArgs.Empty)) {Primary = true}
                 },
                 new[]
                 {
-                    new LogAction("Review Log [Legacy]", "Open a log in the planner's own log browser",
-                        ReviewLogLegacy),
                     new LogAction(but_dflogtokml.Text, "Make KML and GPX files of the flights in .bin or .log logs",
                         () => but_dflogtokml_Click(but_dflogtokml, EventArgs.Empty)) {SeparatorBefore = true},
                     dataflash.FirstPersonKml,

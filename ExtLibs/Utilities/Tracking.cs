@@ -16,18 +16,17 @@ using Newtonsoft.Json;
 namespace MissionPlanner.Utilities
 {
     /// <summary>
-    /// Anonymous usage statistics, sent to PostHog: the screens opened, firmware uploads, timings, exceptions and the
-    /// app's own events (the vehicles' flights, <c>MissionPlanner.Utilities.FlightTracking</c>), under
-    /// the install's random id (<see cref="cid"/>) and without a person profile. They wait in a queue and go in batches
-    /// from the thread pool; a failed send is dropped, and nothing is sent while <see cref="OptOut"/> is set.
+    /// Usage statistics as TitanPlanner sends them to PostHog (screens opened, firmware uploads, timings, exceptions
+    /// and the app's own events), kept so TitanPlanner's merges stay small. DHHPlanner sends nothing:
+    /// <see cref="OptOut"/> is always true, so every call returns before it queues an event or makes a client.
     /// </summary>
     public class Tracking
     {
         private static readonly ILog log =
      LogManager.GetLogger(System.Reflection.MethodBase.GetCurrentMethod().DeclaringType);
 
-        // the PostHog project's API key: public and write-only, it can only add events
-        const string ApiKey = "phc_pP9pQBtwqPpyX3efnSbPajeEwurroy9drLNTg9XgXcyb";
+        // TitanPlanner's PostHog key was here. DHHPlanner has none: a second lock beside OptOut, so nothing can be sent
+        const string ApiKey = "";
 
         // the project is on PostHog's US cloud
         const string Host = "https://us.i.posthog.com";
@@ -51,7 +50,12 @@ namespace MissionPlanner.Utilities
 
         static string currentscreen = "";
 
-        public static bool OptOut = false;
+        // DHHPlanner sends no statistics: always opted out, so assigning false (as TitanPlanner's code does) has no effect
+        public static bool OptOut
+        {
+            get => true;
+            set { }
+        }
 
         public static Guid cid
         {

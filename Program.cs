@@ -291,14 +291,14 @@ namespace MissionPlanner
             }
         }
 
-        // the argument that starts TitanPlanner resetting its settings, with the last run's process id after it
+        // the argument that starts DHHPlanner resetting its settings, with the last run's process id after it
         private const string ResetSettingsArg = "/resetsettings";
 
-        // set to start TitanPlanner again once it has closed, with its settings reset
+        // set to start DHHPlanner again once it has closed, with its settings reset
         private static bool _restartResettingSettings;
 
         /// <summary>
-        /// Closes TitanPlanner and starts it again with the settings in use back to their defaults (Config, Planner's
+        /// Closes DHHPlanner and starts it again with the settings in use back to their defaults (Config, Planner's
         /// Reset All Settings). The new run waits for this one to have closed, and saved its settings as it does, before
         /// it resets them (<see cref="ResetSettingsIfAsked"/>).
         /// </summary>
@@ -313,7 +313,7 @@ namespace MissionPlanner
                 _restartResettingSettings = false;
         }
 
-        // TitanPlanner started again, told to reset the settings once this run has gone
+        // DHHPlanner started again, told to reset the settings once this run has gone
         private static void StartAgainResettingSettings()
         {
             try

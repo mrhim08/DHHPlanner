@@ -41,7 +41,7 @@ namespace MissionPlanner.Controls
         /// <summary>Clicking a mission waypoint makes it the current one and switches to Auto, once confirmed.</summary>
         public static bool ClickWaypointGoThere
         {
-            get => Settings.Instance.GetBoolean("Map2D_ClickWaypointGoThere", true);
+            get => Settings.Instance.GetBoolean("Map2D_ClickWaypointGoThere", false);
             set => Settings.Instance["Map2D_ClickWaypointGoThere"] = value.ToString();
         }
 

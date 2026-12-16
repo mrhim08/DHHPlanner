@@ -478,13 +478,13 @@ namespace MissionPlanner.Controls
 
         private static void AddInteraction(TableLayoutPanel column, Pending pending)
         {
-            // each on by default, as Map2DSettings has them
+            // the defaults are Map2DSettings's: all on but Click on a waypoint to go there (off in DHHPlanner)
             var flyToHere = AddCheck(column, "Double-click to go there", Map2DSettings.DoubleClickFlyToHere);
             pending.Check(flyToHere, true, on => Map2DSettings.DoubleClickFlyToHere = on);
 
             var waypoint = AddCheck(column, "Click on a waypoint to go there", Map2DSettings.ClickWaypointGoThere);
-            pending.Check(waypoint, true, on => Map2DSettings.ClickWaypointGoThere = on);
-            AddSpanning(column, Note("Makes it the current waypoint and switches to Auto, after asking."));
+            pending.Check(waypoint, false, on => Map2DSettings.ClickWaypointGoThere = on);
+            AddSpanning(column, Note("Makes it the current waypoint and switches to Auto (it asks first, unless that question was turned off)."));
 
             var wind = AddCheck(column, "Wind compass", Map2DSettings.ShowWind);
             pending.Check(wind, true, on => Map2DSettings.ShowWind = on);

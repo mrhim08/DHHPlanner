@@ -50,8 +50,6 @@ namespace DHH.Planner
                 tab.Text = "DHH";
                 tab.Controls.Add(ui);
 
-                EnsureTabSetting();
-
                 // Ap theme khi ui con nam trong tab: ThemedTabStrip.AddTab se dua control ra khoi tab khi updateDisplayView chay
                 ThemeManager.ApplyThemeTo(tab);
                 Host.MainForm.FlightData.TabListOriginal.Add(tab);
@@ -82,26 +80,6 @@ namespace DHH.Planner
             {
                 DHHControl.Log("RefreshFlightDataTabs", ex);
             }
-        }
-
-        // Giong OpenDroneID2.forceSettings: neu khong co ten tab trong setting thi tab bi an o lan khoi dong sau.
-        private void EnsureTabSetting()
-        {
-            // chi tu them tab dung 1 lan; nguoi dung an tab thi giu nguyen
-            if (Settings.Instance["dhh_tab_added"] == "1")
-                return;
-            string tabs = Settings.Instance["tabcontrolactions"];
-            if (string.IsNullOrEmpty(tabs))
-            {
-                // chua co cau hinh: luu cau hinh hien tai (cac tab goc) roi them tabDHH
-                Host.MainForm.FlightData.saveTabControlActions();
-                tabs = Settings.Instance["tabcontrolactions"] ?? "";
-            }
-            if (!tabs.Split(';').Contains("tabDHH"))
-            {
-                Settings.Instance["tabcontrolactions"] = "tabDHH;" + tabs;
-            }
-            Settings.Instance["dhh_tab_added"] = "1";
         }
 
         public override bool Loop()

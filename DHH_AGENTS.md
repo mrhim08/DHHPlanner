@@ -61,6 +61,22 @@ the application self-update keys point at DHH.
   `GCSViews/FlightData.cs` and `MainV2.cs` are the main conflict hot spots.
 - Preserve each file's existing line endings and BOM; never reformat whole upstream files.
 
+## Behavior to keep when merging Titan
+Each has a test in `MissionPlannerTests/` (the files below); after a merge, check the code still does this:
+- **No usage statistics.** `Tracking.OptOut` in `ExtLibs/Utilities/Tracking.cs` is `get => true; set { }`; `queue` and
+  `client` stay (the test reads them); `ApiKey` is empty; the opt-out box `chk_analytics` in `ConfigPlanner` is hidden. (`Utilities/TrackingOptOutTests.cs`)
+- **Click on a waypoint to go there is off by default**: `Map2DSettings.ClickWaypointGoThere` and the Reset in
+  `Map2DSettingsDialog`. (`Controls/Map2DSettingsTests.cs`)
+- **The DHH tab is first under the HUD at first**: `"tabDHH"` first in `FlightData.HudTabDefaults`; a saved order is not
+  forced. `DHHPanel` writes no tab setting. (`Utilities/DhhTabDefaultsTests.cs`)
+- **A joystick never starts from another vehicle type's file**: `JoystickBase.LoadConfig` never takes another type's
+  file, the file with no type included (it is Other vehicles'); with none it uses the defaults (`NewestSaved` is only
+  for `DefaultConfigType`). The joystick page follows the vehicle's type whenever the joystick is not enabled and
+  holds another (`FollowVehicle`: after Disable or a stop on its own), when it opens (`OpenConfigJoystick`) and on
+  Enable (`FollowVehicle` before `start`). (`ArduPilot/JoystickLoadConfigTests.cs`, `JoystickSetupVehicleTests`)
+- **View Log opens the in-app log browser** (`LogBrowse`), no website: no `LogViewerWindow`, no web address of a log
+  viewer in the build. (`Controls/LogViewerRemovedTests.cs`)
+
 ## Known gaps (to do before the first release)
 - Release packaging: the CI zip (`7z a ... *`) and the MSI (`wix/Program.cs`) now include
   `dhh-aircraft/**/params/*.param`; no profile is packaged yet; the legacy `create.bat` 7z line re-adds `dhh-aircraft` after its `*.param`
