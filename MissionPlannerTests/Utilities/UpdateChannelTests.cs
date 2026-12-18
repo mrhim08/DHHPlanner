@@ -106,5 +106,35 @@ namespace MissionPlanner.Utilities.Tests
 
             Assert.IsFalse(Update.UseDevChannel(DevBuild, releases, DevBuild, false));
         }
+
+        [TestMethod]
+        public void ADevBuildWhereTheNewestReleaseEqualsTheDevVersionUsesTheReleaseChannel()
+        {
+            var releases = new List<Version> {OldRelease, NewRelease};
+
+            Assert.IsFalse(Update.UseDevChannel(DevBuild, releases, NewRelease, false));
+        }
+
+        [TestMethod]
+        public void ADevBuildWithOnlyOlderReleasesAndNoDevVersionUsesTheDevChannel()
+        {
+            var releases = new List<Version> {OldRelease};
+
+            Assert.IsTrue(Update.UseDevChannel(DevBuild, releases, null, false));
+        }
+
+        [TestMethod]
+        public void AskingForDevUpdatesOnARunningReleaseUsesTheDevChannel()
+        {
+            var releases = new List<Version> {OldRelease, NewRelease};
+
+            Assert.IsTrue(Update.UseDevChannel(NewRelease, releases, null, true));
+        }
+
+        [TestMethod]
+        public void AskingForDevUpdatesWithNoReleaseListUsesTheDevChannel()
+        {
+            Assert.IsTrue(Update.UseDevChannel(DevBuild, null, null, true));
+        }
     }
 }
