@@ -84,7 +84,7 @@ namespace MissionPlanner.Utilities
                 var filePath = GetCurrentConfigNameFilePath();
                 if (File.Exists(filePath))
                 {
-                    var name = File.ReadAllText(filePath).Trim();
+                    var name = ValidProfileName(File.ReadAllText(filePath).Trim());
                     if (!string.IsNullOrEmpty(name))
                         return name;
                 }
@@ -144,6 +144,14 @@ namespace MissionPlanner.Utilities
                     return false;
             }
             return true;
+        }
+
+        /// <summary>
+        /// Returns the name if <see cref="IsValidConfigName"/> accepts it, otherwise "Default".
+        /// </summary>
+        public static string ValidProfileName(string name)
+        {
+            return IsValidConfigName(name) ? name : "Default";
         }
 
         /// <summary>
