@@ -4288,9 +4288,21 @@ namespace MissionPlanner.Controls
 
                 if (opengl)
                 {
+                    // Deleting a texture needs a current context
+                    var hasContext = false;
+                    try
+                    {
+                        MakeCurrent();
+                        hasContext = OpenTK.Graphics.GraphicsContext.CurrentContext != null;
+                    }
+                    catch (Exception ex)
+                    {
+                        log.Error(ex);
+                    }
+
                     foreach (character texid in _texture)
                     {
-                        if (texid != null && texid.gltextureid != 0)
+                        if (hasContext && texid != null && texid.gltextureid != 0)
                             GL.DeleteTexture(texid.gltextureid);
                     }
 
@@ -4298,7 +4310,7 @@ namespace MissionPlanner.Controls
 
                     foreach (character texid in charDict.Values)
                     {
-                        if (texid.gltextureid != 0)
+                        if (hasContext && texid.gltextureid != 0)
                             GL.DeleteTexture(texid.gltextureid);
                     }
                 }
