@@ -42,13 +42,6 @@ namespace MissionPlanner.ArduPilot.Mavlink
             var type = (MAVLink.VIDEO_STREAM_TYPE)stream.type;
             var uri = System.Text.Encoding.UTF8.GetString(stream.uri).Split('\0')[0];
 
-            // Allow a uri that starts with "gst://" to be used directly as a GStreamer pipeline
-            // (this is my personal hack to allow for custom pipelines for testing)
-            if (uri.StartsWith("gst://"))
-            {
-                return uri.Substring("gst://".Length);
-            }
-
             // For the UDP transports, extract the port number from the URI. The URI should be only the port number,
             // but we will attempt to handle malformed ones like "udp://127.0.0.1:5600" as well.
             int port = 0;
@@ -56,10 +49,10 @@ namespace MissionPlanner.ArduPilot.Mavlink
             {
                 if (!int.TryParse(uri, out port))
                 {
-                    var match = Regex.Match(uri, ":(\\d+)"); // Match a colon followed by digits
+                    var match = Regex.Match(uri, ":([0-9]+)"); // Match a colon followed by ASCII digits
                     if (match.Success)
                     {
-                        port = int.Parse(match.Groups[1].Value);
+                        int.TryParse(match.Groups[1].Value, out port);
                     }
                 }
                 if (port < 1 || port > 65535)
@@ -72,7 +65,13 @@ namespace MissionPlanner.ArduPilot.Mavlink
             switch (type)
             {
             case MAVLink.VIDEO_STREAM_TYPE.RTSP:
-                uri = "rtsp://" + Regex.Replace(uri, "^.*://", "");
+                uri = Regex.Replace(uri, "^.*://", "");
+                // The uri is data from the vehicle: anything that could end the location property is refused
+                if (uri.Length == 0 || System.Linq.Enumerable.Any(uri, c => c < 0x21 || c > 0x7E || c == '"' || c == '\'' || c == '\\'))
+                {
+                    return "";
+                }
+                uri = "rtsp://" + uri.Replace("!", "%21");
                 return $"rtspsrc location={uri} latency=41 udp-reconnect=1 timeout=0 do-retransmission=false ! application/x-rtp ! decodebin3 ! queue leaky=2 ! videoconvert ! video/x-raw,format=BGRA ! appsink name=outsink sync=false";
 
             case MAVLink.VIDEO_STREAM_TYPE.RTPUDP:
@@ -81,8 +80,8 @@ namespace MissionPlanner.ArduPilot.Mavlink
                 return $"udpsrc port={port} buffer-size=90000 ! application/x-rtp,media=(string)video,clock-rate=(int)90000,encoding-name=(string){encoding_name} ! decodebin3 ! queue max-size-buffers=1 leaky=2 ! videoconvert ! video/x-raw,format=BGRA ! appsink name=outsink sync=false";
 
             case MAVLink.VIDEO_STREAM_TYPE.TCP_MPEG:
-                var match = Regex.Match(uri, @"^(?:.*://)?([^:/]+):(\d+)");
-                if (match.Success)
+                var match = Regex.Match(uri, @"^(?:.*://)?([^:/]+):([0-9]{1,5})(?![0-9])");
+                if (match.Success && Regex.IsMatch(match.Groups[1].Value, @"^[A-Za-z0-9.-]+\z") && int.Parse(match.Groups[2].Value) >= 1 && int.Parse(match.Groups[2].Value) <= 65535)
                 {
                     return $"tcpclientsrc host={match.Groups[1].Value} port={match.Groups[2].Value} ! decodebin ! queue max-size-buffers=1 leaky=2 ! videoconvert ! video/x-raw,format=BGRA ! appsink name=outsink sync=false";
                 }

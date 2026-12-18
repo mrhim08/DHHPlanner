@@ -433,6 +433,7 @@ Behaviour that differs from upstream because the fork fixed it:
 - ADS-B from adsb.lol works (it requires a User-Agent) and stays within its rate limit
 - Elevation (SRTM) lookups are thread-safe and never block the UI behind a slow load
 - The Full Parameter List opens without crashing, and Flight Modes populates its `RCx_OPTION` lists on load
+- A video stream address sent by a vehicle is only ever used as an address (RTSP address, TCP host and port, or UDP port), never as a GStreamer pipeline; an address with spaces, quotes, backslashes or non-ASCII characters is ignored, and a custom pipeline is still typed in the **GStreamer Pipeline** box
 - Starting a camera that another program holds open fails gracefully instead of crashing
 - Dashboard items repaint after context-menu edits, the panel never outgrows its tab, and the default layout has no duplicate "distance to home"
 - The 3D map's nav-bearing line points at the actual waypoint, and the PLAN and DATA maps stay in sync
