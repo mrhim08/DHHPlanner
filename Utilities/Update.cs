@@ -252,13 +252,35 @@ namespace MissionPlanner.Utilities
             return text;
         }
 
+        /// <summary>
+        /// Which channel a check reads. A development build reads the development channel, unless a release newer
+        /// than it exists that is also at least as new as the development build: then it reads the release channel.
+        /// </summary>
+        /// <param name="releases">the release versions, in any order; null when unknown</param>
+        /// <param name="dev">the development build's version; null when unknown</param>
+        /// <param name="devAsked">Dev updates are on</param>
+        /// <returns>true: check the development channel; false: the release channel</returns>
+        public static bool UseDevChannel(Version local, List<Version> releases, Version dev, bool devAsked)
+        {
+            if (devAsked)
+                return true;
+            if (!IsDevBuild(local, releases))
+                return false;
+
+            var newest = releases.Max();
+            return !(newest > local && (dev == null || newest >= dev));
+        }
+
         /// <param name="NotifyNoUpdate">say so when there's no update</param>
         /// <param name="startup">the check on launch: offers a new release once a day, a new development build on
         /// every launch</param>
         public static void CheckForUpdate(bool NotifyNoUpdate = false, bool startup = false)
         {
-            // a development build is updated from the development channel, as if Dev updates were on
-            var devChannel = dobeta || IsDevBuild(GetLocalVersion(), GetReleaseVersions());
+            // a development build is updated from the development channel, as if Dev updates were on, unless a
+            // newer release is out that is at least as new as the development build
+            var local = GetLocalVersion();
+            var releases = dobeta ? null : GetReleaseVersions();
+            var devChannel = UseDevChannel(local, releases, IsDevBuild(local, releases) ? GetDevVersion() : null, dobeta);
 
             if (startup && !devChannel)
             {
