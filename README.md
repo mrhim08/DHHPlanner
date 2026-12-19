@@ -63,4 +63,4 @@ DHHPlanner is free software under the GNU GPLv3; see [COPYING.txt](COPYING.txt).
 
 - Mission Planner: Michael Oborne and the [ArduPilot](https://ardupilot.org) contributors.
 - TitanPlanner: [Titan Dynamics](https://github.com/Titan-Dynamics/TitanPlanner).
-- Live ADS-B traffic: [adsb.fi](https://adsb.fi) open data (personal, non-commercial use). Motor frame diagrams: [ArduPilot documentation](https://ardupilot.org/copter/docs/connect-escs-and-motors.html) (CC BY-SA 3.0).
+- Live ADS-B traffic: [adsb.fi](https://adsb.fi) open data (personal, non-commercial use). US temporary flight restrictions: the FAA's [TFR list](https://tfr.faa.gov). Motor frame diagrams: [ArduPilot documentation](https://ardupilot.org/copter/docs/connect-escs-and-motors.html) (CC BY-SA 3.0).

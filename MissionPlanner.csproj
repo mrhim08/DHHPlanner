@@ -257,7 +257,6 @@
     <PackageReference Include="System.ValueTuple">
       <Version>4.6.2</Version>
     </PackageReference>
-    <PackageReference Include="Unofficial.ObjectListView" version="2.6.0" targetFramework="net40" />
     <PackageReference Include="zlib.net" version="1.0.4.0" targetFramework="net40" />
     <PackageReference Include="WebSocket4Net" Version="0.15.2" ExcludeAssets="Compile" GeneratePathProperty="true" />
     <Reference Include="WebSocket4Net">
@@ -278,9 +277,6 @@
       <SubType>UserControl</SubType>
     </Compile>
     <Compile Update="Controls\GMAPCache.cs">
-      <SubType>UserControl</SubType>
-    </Compile>
-    <Compile Update="Controls\QuickViewOptions.cs">
       <SubType>UserControl</SubType>
     </Compile>
     <Compile Update="Controls\DisplayThisForm.cs">
@@ -350,9 +346,6 @@
       <SubType>UserControl</SubType>
     </Compile>
     <Compile Update="GCSViews\ConfigurationView\ConfigDroneCAN.cs">
-      <SubType>UserControl</SubType>
-    </Compile>
-    <Compile Update="Joystick\JoystickAxis.cs">
       <SubType>UserControl</SubType>
     </Compile>
     <None Update="Drivers\amd64\WdfCoInstaller01009.dll">
@@ -514,9 +507,6 @@
     <Compile Update="Controls\PreFlight\CheckListControl.cs">
       <SubType>UserControl</SubType>
     </Compile>
-    <Compile Update="Controls\PreFlight\CheckListInput.cs">
-      <SubType>UserControl</SubType>
-    </Compile>
     <Compile Update="GCSViews\FlightData.cs">
       <SubType>UserControl</SubType>
     </Compile>
@@ -671,9 +661,6 @@
       <SubType>UserControl</SubType>
     </Compile>
     <Compile Update="Swarm\Status.cs">
-      <SubType>UserControl</SubType>
-    </Compile>
-    <Compile Update="Warnings\WarningControl.cs">
       <SubType>UserControl</SubType>
     </Compile>
   </ItemGroup>
@@ -1225,7 +1212,6 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Plugins\example23-switch.resx" />
-    <EmbeddedResource Include="Resources\DefaultQuickViewSettings.csv" />
     <EmbeddedResource Include="Resources\LRH.svg" />
   </ItemGroup>
   <ItemGroup>

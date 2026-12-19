@@ -32,8 +32,8 @@ namespace MissionPlanner.GCSViews
         private GMapOverlay autolandOverlay;
         private AutolandPanel autolandPanel;
 
-        // the button under the polygon and zoom buttons, and the menu it opens
-        private readonly AutolandIcon autolandIcon = new AutolandIcon();
+        // the round button under the polygon and zoom ones, and the menu it opens
+        private MissionPlanner.Controls.PlanMapOverlay.Tool autolandButton;
         private ContextMenuStrip autolandMenu;
 
         // the sequences in the grid, by the index of their DO_LAND_START row
@@ -51,6 +51,10 @@ namespace MissionPlanner.GCSViews
         private const string AutolandConvertedSetting = "autoland_converted";
         private const int AutolandConvertedKept = 200;
         private List<string> autolandConverted;
+
+        // the grid's row last entered, and whether a row picked there is still to be looked at
+        private int autolandRow = -1;
+        private bool autolandPicked;
 
         // the handle under the mouse, and the one being dragged
         private GMapMarkerAutolandHandle autolandHover;
@@ -75,7 +79,7 @@ namespace MissionPlanner.GCSViews
             autolandOverlay = new GMapOverlay("autoland");
             MainMap.Overlays.Add(autolandOverlay);
 
-            autolandPanel = new AutolandPanel {Visible = false, Anchor = AnchorStyles.Top | AnchorStyles.Right};
+            autolandPanel = new AutolandPanel {Visible = false};
             autolandPanel.ParamsChanged += p =>
             {
                 if (autolandSelected >= 0)
@@ -88,49 +92,44 @@ namespace MissionPlanner.GCSViews
                 .Split(new[] {';'}, StringSplitOptions.RemoveEmptyEntries).ToList();
             autolandPanel.CloseClicked += () => SelectAutoland(-1);
             MainMap.Controls.Add(autolandPanel);
+
+            // a row picked in the grid: clicked, the one it is on already too, or gone to with the keys
+            Commands.CellMouseDown += (s, e) =>
+            {
+                if (e.Button == MouseButtons.Left && e.RowIndex >= 0 && e.ColumnIndex != Up.Index && e.ColumnIndex != Down.Index &&
+                    e.ColumnIndex != Delete.Index && e.ColumnIndex != Check.Index)
+                    PickAutolandRow();
+            };
+            Commands.RowEnter += (s, e) =>
+            {
+                // not the same row again, as the grid getting the keyboard has it, nor one the code or the pointer over
+                // the map went to
+                bool moved = e.RowIndex != autolandRow;
+                autolandRow = e.RowIndex;
+                if (moved && !quickadd && !hoveringWaypoint && Commands.ContainsFocus)
+                    PickAutolandRow();
+            };
             MainMap.Resize += (s, e) => PlaceAutolandPanel();
             // Advanced mode changes the panel's size: keep it in the corner
             autolandPanel.SizeChanged += (s, e) => PlaceAutolandPanel();
         }
 
-        /// <summary>Paints the autoland button under <paramref name="above"/> (the zoom button).</summary>
-        private void PaintAutolandIcon(Graphics g, MissionPlanner.Controls.Icon.Icon above)
-        {
-            autolandIcon.Location = new Point(above.Location.X, above.Location.Y + above.Height + 5);
-            autolandIcon.IsSelected = autolandSelected >= 0;
-            autolandIcon.Paint(g);
-            g.ResetTransform();
-        }
-
         /// <summary>
-        /// A click on the autoland button: a menu to edit each sequence in the mission, or add one at the map's center.
-        /// True when the click was on the button.
+        /// The autoland button's menu, beside it: add one at the map's center. One in the mission is edited by a click on one
+        /// of its waypoints.
         /// </summary>
-        private bool AutolandIconClick(Point at)
+        private void ShowAutolandMenu(Rectangle at)
         {
-            if (!autolandIcon.Rectangle.Contains(at))
-                return false;
-
             isMouseDown = false;
             isMouseDraging = false;
 
             if (autolandMenu == null)
-                autolandMenu = new ContextMenuStrip();
-            autolandMenu.Items.Clear();
-
-            foreach (var a in autolands)
             {
-                int start = a.Key;
-                var text = string.Format(CultureInfo.CurrentCulture,
-                    "Edit autoland: rows {0} to {1}, landing heading {2:000}", start + 1,
-                    start + AutolandPattern.RowCount, Math.Round(a.Value.Params.HeadingDeg) % 360);
-                var item = new ToolStripMenuItem(text) {Checked = start == autolandSelected};
-                item.Click += (s, e) => EditAutoland(start);
-                autolandMenu.Items.Add(item);
+                autolandMenu = new ContextMenuStrip();
+                MissionPlanner.Controls.ThemedMenuRenderer.Apply(autolandMenu);
             }
 
-            if (autolands.Count > 0)
-                autolandMenu.Items.Add(new ToolStripSeparator());
+            autolandMenu.Items.Clear();
 
             var add = new ToolStripMenuItem(autolands.Count > 0
                 ? "Add another autoland at the map center"
@@ -138,28 +137,13 @@ namespace MissionPlanner.GCSViews
             add.Click += (s, e) => InsertAutoland(new PointLatLngAlt(MainMap.Position.Lat, MainMap.Position.Lng, 0));
             autolandMenu.Items.Add(add);
 
-            autolandMenu.Show(MainMap, new Point(autolandIcon.Rectangle.Right + 4, autolandIcon.Rectangle.Top));
-            return true;
-        }
-
-        /// <summary>Selects a sequence for editing, bringing its landing into view if it is off the map.</summary>
-        private void EditAutoland(int start)
-        {
-            var layout = AutolandAt(start);
-            if (layout == null)
-                return;
-
-            if (!MainMap.ViewArea.Contains(layout.Land.Lat, layout.Land.Lng))
-                MainMap.Position = layout.Land;
-
-            SelectAutoland(start);
+            autolandMenu.Show(MainMap, new Point(at.Right + 4, at.Top));
         }
 
         private void PlaceAutolandPanel()
         {
-            if (autolandPanel == null)
-                return;
-            autolandPanel.Location = new Point(Math.Max(0, MainMap.Width - autolandPanel.Width - 8), 34);
+            if (autolandPanel != null)
+                PlaceBox(autolandPanel);
         }
 
         private static string AutolandKey(PointLatLngAlt land)
@@ -519,6 +503,9 @@ namespace MissionPlanner.GCSViews
             var layout = start >= 0 ? AutolandAt(start) : null;
             autolandSelected = layout != null ? start : -1;
             autolandSelectedLand = layout?.Land;
+            // one thing is edited at a time
+            if (layout != null && IsPolygonSelected)
+                SelectPolygon(null);
 
             DrawAutolands();
             ShowAutolandPanel();
@@ -596,6 +583,8 @@ namespace MissionPlanner.GCSViews
                     {ToolTipText = "Drag to turn the landing heading", ToolTipMode = MarkerTooltipMode.OnMouseOver});
                 autolandOverlay.Markers.Add(new GMapMarkerAutolandHandle(layout.Land, a.Key, AutolandHandle.Move)
                     {ToolTipText = "Drag to move the landing", ToolTipMode = MarkerTooltipMode.OnMouseOver});
+                autolandOverlay.Markers.Add(new GMapMarkerAutolandTurn(layout.BoxEnd, a.Key, AutolandDirection(layout),
+                    layout.Params.HeadingDeg, autolandDrag?.Handle == AutolandHandle.Turn));
             }
 
             // above the mission, so the handles win over the waypoints they sit on
@@ -606,6 +595,15 @@ namespace MissionPlanner.GCSViews
             }
             autolandOverlay.ForceUpdate();
             MainMap.Invalidate();
+        }
+
+        // the landing's direction on the screen, which a turned map turns: from a point far enough off for the pixels
+        private PointF AutolandDirection(AutolandLayout layout)
+        {
+            var from = MainMap.FromLatLngToLocal(layout.Land);
+            var to = MainMap.FromLatLngToLocal(layout.Land.newpos(layout.Params.HeadingDeg, 20000));
+            double x = to.X - from.X, y = to.Y - from.Y, length = Math.Sqrt(x * x + y * y);
+            return length < 1 ? new PointF(0, -1) : new PointF((float) (x / length), (float) (y / length));
         }
 
         private void AutolandMarkerEnter(GMapMarker item)
@@ -621,8 +619,9 @@ namespace MissionPlanner.GCSViews
         }
 
         /// <summary>
-        /// A press on a sequence's handle, or on a waypoint of a sequence (which drags as its handle, or not at all):
-        /// starts dragging it. True when the press is the sequence's.
+        /// A press on the handle of the sequence being edited, or on a waypoint of a sequence: starts dragging it, where it
+        /// is being edited and the waypoint is one that moves it; a click on it opens it for editing. True when the press is
+        /// the sequence's. On any other waypoint it is done with the one being edited, as by its Done.
         /// </summary>
         private bool AutolandMouseDown(MouseEventArgs e)
         {
@@ -631,6 +630,7 @@ namespace MissionPlanner.GCSViews
 
             int start = -1;
             var handle = AutolandHandle.None;
+            var waypoint = IsUnderPointer(CurentRectMarker, e.Location) ? CurentRectMarker.InnerMarker?.Tag?.ToString() : null;
 
             // the hover fields can outlive their markers (a redraw replaces them under the pointer), so only a marker
             // still on the map and under the press counts
@@ -639,17 +639,21 @@ namespace MissionPlanner.GCSViews
                 start = autolandHover.SequenceStart;
                 handle = autolandHover.Handle;
             }
-            else if (IsUnderPointer(CurentRectMarker, e.Location) && CurentRectMarker.InnerMarker?.Tag != null &&
-                     int.TryParse(CurentRectMarker.InnerMarker.Tag.ToString(), out var number))
+            else if (int.TryParse(waypoint, out var number))
             {
                 start = AutolandHoldingRow(number - 1);
-                if (start >= 0)
+                if (start >= 0 && start == autolandSelected)
                     handle = AutolandLayout.HandleForRow(number - 1 - start);
             }
 
             var layout = start >= 0 ? AutolandAt(start) : null;
             if (layout == null)
+            {
+                // a polygon's corners aren't the mission's
+                if (waypoint != null && !waypoint.StartsWith("grid") && autolandSelected >= 0)
+                    SelectAutoland(-1);
                 return false;
+            }
 
             autolandDrag = new AutolandDrag {Start = start, Handle = handle, From = layout, Preview = layout};
             CurentRectMarker = null;
@@ -677,6 +681,12 @@ namespace MissionPlanner.GCSViews
                     new PointLatLngAlt(point.Lat, point.Lng, 0), out var land);
                 autolandDrag.Preview = AutolandPattern.Generate(land, p);
                 DrawAutolands();
+                // the panel goes with it
+                if (autolandDrag.Start == autolandSelected)
+                {
+                    AutolandLoiterRadius(out _, out var source);
+                    autolandPanel.ShowLayout(autolandDrag.Preview, source);
+                }
             }
 
             return true;
@@ -705,24 +715,17 @@ namespace MissionPlanner.GCSViews
         }
 
         /// <summary>
-        /// A click on the map off any marker: selects the sequence whose box it is in, or closes the selected one's
-        /// panel. True when it did either, so the click adds no waypoint.
+        /// A click on the map off any marker while a sequence is being edited: done with it, unless it is in its box. True
+        /// then, so the click adds no waypoint.
         /// </summary>
         private bool AutolandClick(PointLatLng point)
         {
-            var at = new PointLatLngAlt(point.Lat, point.Lng, 0);
-            foreach (var a in autolands)
-            {
-                if (a.Value.BoxContains(at))
-                {
-                    SelectAutoland(a.Key);
-                    return true;
-                }
-            }
-
-            if (autolandSelected < 0)
+            var layout = autolandSelected >= 0 ? AutolandAt(autolandSelected) : null;
+            if (layout == null)
                 return false;
-            SelectAutoland(-1);
+
+            if (!layout.BoxContains(new PointLatLngAlt(point.Lat, point.Lng, 0)))
+                SelectAutoland(-1);
             return true;
         }
 
@@ -738,14 +741,26 @@ namespace MissionPlanner.GCSViews
             return true;
         }
 
-        /// <summary>A row picked in the grid selects its sequence.</summary>
-        private void AutolandRowEntered(int row)
+        /// <summary>
+        /// A row was picked in the grid: one of a sequence's opens it for editing, and any other is done with the one being
+        /// edited. Once the grid has gone to it, as what was typed in the panel may be written to the rows then.
+        /// </summary>
+        private void PickAutolandRow()
         {
-            if (!Commands.ContainsFocus)
+            if (autolandPicked || !IsHandleCreated)
                 return;
-            int start = AutolandHoldingRow(row);
-            if (start >= 0 && start != autolandSelected)
-                SelectAutoland(start);
+
+            autolandPicked = true;
+            BeginInvoke((Action) (() =>
+            {
+                autolandPicked = false;
+                if (IsDisposed || Commands.CurrentCell == null)
+                    return;
+                int start = AutolandHoldingRow(Commands.CurrentCell.RowIndex);
+                if (start != autolandSelected)
+                    SelectAutoland(start);
+                PickPolygonRow(Commands.CurrentCell.RowIndex);
+            }));
         }
 #endif
     }

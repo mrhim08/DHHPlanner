@@ -181,9 +181,9 @@ namespace MissionPlanner.GCSViews
                                 start = AddBackstageViewPage(typeof(ConfigArduplane), Strings.BasicTuning);
                             }
 
-                            if (MainV2.DisplayConfiguration.displayExtendedTuning)
+                            if (MainV2.DisplayConfiguration.displayExtendedTuning && isQuadPlane)
                             {
-                                AddBackstageViewPage(typeof(ConfigArducopter), "QP " + Strings.ExtendedTuning);
+                                AddBackstageViewPage(typeof(ConfigArducopter), "VTOL Tuning");
                             }
                         }
 
@@ -247,14 +247,14 @@ namespace MissionPlanner.GCSViews
 
                     if (MainV2.DisplayConfiguration.displayPlannerSettings)
                     {
-                        AddBackstageViewPage(typeof(ConfigPlanner), Strings.Planner);
+                        AddBackstageViewPage(typeof(ConfigPlanner), "DHHPlanner");
                     }
                 }
                 else
                 {
                     if (MainV2.DisplayConfiguration.displayPlannerSettings)
                     {
-                        start = AddBackstageViewPage(typeof(ConfigPlanner), Strings.Planner);
+                        start = AddBackstageViewPage(typeof(ConfigPlanner), "DHHPlanner");
                     }
                 }
 
@@ -290,10 +290,10 @@ namespace MissionPlanner.GCSViews
                 // apply theme before trying to display it
                 ThemeManager.ApplyThemeTo(this);
 
-                // remeber last page accessed
+                // remeber last page accessed, where it is shown: else the start page, as one hidden would leave it blank
                 foreach (BackstageViewPage page in backstageView.Pages)
                 {
-                    if (page.LinkText == lastpagename)
+                    if (page.LinkText == lastpagename && page.Show)
                     {
                         backstageView.ActivatePage(page);
                         break;

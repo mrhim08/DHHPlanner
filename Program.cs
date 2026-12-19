@@ -450,6 +450,7 @@ namespace MissionPlanner
             }
 
             log.Info("******************* Logging Configured *******************");
+            DataCleanup.Start();
 
 #if !LIB
             if (Directory.Exists(Application.StartupPath + Path.DirectorySeparatorChar + "gdal"))
@@ -556,7 +557,8 @@ namespace MissionPlanner
             string strVersion = File.Exists("version.txt")
                 ? File.ReadAllText("version.txt")
                 : System.Reflection.Assembly.GetExecutingAssembly().GetName().Version.ToString();
-            Splash.Text = name + " " + strVersion;
+            // and the title after it, which says a development build is one
+            Splash.Text = name + " " + strVersion.Trim() + (Update.IsDevChannel ? " (dev build)" : "");
             Console.WriteLine("Splash.Show()");
             Splash.Show();
 
@@ -880,6 +882,10 @@ namespace MissionPlanner
 
         private static inputboxreturn CommsBaseOnInputBoxShow(string title, string prompttext, ref string text)
         {
+            // a TCP or UDP link opened from the top bar's corner, whose fields are what it asks for (in the settings it asks with)
+            if (Controls.ConnectionControl.AnswerPrompts)
+                return inputboxreturn.OK;
+
             var ans = InputBox.Show(title, prompttext, ref text);
 
             if (ans == DialogResult.Cancel || ans == DialogResult.Abort)

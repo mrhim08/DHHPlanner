@@ -166,21 +166,19 @@ namespace MissionPlanner.GCSViews
                     AddBackstageViewPage(typeof(ConfigParamLoading), Strings.Loading);
             }
 
+            // what opens while not connected, if no page was open before
+            BackstageViewPage firmware = null;
             if (MainV2.DisplayConfiguration.displayInstallFirmware)
             {
                 // if (!Program.WindowsStoreApp)
                 {
                     AddBackstageViewPage(typeof(ConfigFirmwareDisabled), rm.GetString("backstageViewPagefw.Text"),
                         isConnected);
-                    AddBackstageViewPage(typeof(ConfigFirmwareManifest), rm.GetString("backstageViewPagefw.Text"),
+                    firmware = AddBackstageViewPage(typeof(ConfigFirmwareManifest), rm.GetString("backstageViewPagefw.Text"),
                         isDisConnected);
-                    AddBackstageViewPage(typeof(ConfigFirmware), rm.GetString("backstageViewPagefw.Text") + " Legacy",
-                        isDisConnected);
+                    // upstream has the older page (ConfigFirmware) here too, as "Install Firmware Legacy"
                 }
             }
-
-            AddBackstageViewPage(typeof(ConfigSecureAP), "Secure",
-                isDisConnected);
 
 
             var mand = AddBackstageViewPage(typeof(ConfigMandatory), rm.GetString("backstageViewPagemand.Text"), isConnected && gotAllParams);
@@ -191,7 +189,8 @@ namespace MissionPlanner.GCSViews
                 AddBackstageViewPage(typeof(ConfigTradHeli4), rm.GetString("backstageViewPagetradheli.Text"), isHeli && gotAllParams, mand);
                 AddBackstageViewPage(typeof(ConfigFrameType), rm.GetString("backstageViewPageframetype.Text"), isCopter && gotAllParams && !isCopter35plus, mand);
                 AddBackstageViewPage(typeof(ConfigFrameClassType), rm.GetString("backstageViewPageframetype.Text"),
-                    MainV2.comPort.MAV.param.ContainsKey("FRAME_CLASS") || isCopter && gotAllParams && isCopter35plus,
+                    MainV2.comPort.MAV.param.ContainsKey("FRAME_CLASS") || MainV2.comPort.MAV.param.ContainsKey("Q_FRAME_CLASS") ||
+                    isCopter && gotAllParams && isCopter35plus,
                     mand);
             }
 
@@ -236,6 +235,11 @@ namespace MissionPlanner.GCSViews
             {
                 AddBackstageViewPage(typeof(ConfigESCCalibration), "ESC Calibration", isConnected && gotAllParams, mand);
             }
+            // under Optional Hardware in upstream: the battery failsafe needs it
+            if (MainV2.DisplayConfiguration.displayBattMonitor)
+            {
+                AddBackstageViewPage(typeof(ConfigBatteryMonitoring), rm.GetString("backstageViewPagebatmon.Text"), isConnected && gotAllParams, mand);
+            }
             if (MainV2.DisplayConfiguration.displayFlightModes)
             {
                 AddBackstageViewPage(typeof(ConfigFlightModes), rm.GetString("backstageViewPageflmode.Text"), isConnected && gotAllParams, mand);
@@ -278,10 +282,6 @@ namespace MissionPlanner.GCSViews
             if (MainV2.DisplayConfiguration.displayGPSOrder)
                 AddBackstageViewPage(typeof(ConfigGPSOrder), "CAN GPS Order", isConnected && gotAllParams, opt);
 
-            if (MainV2.DisplayConfiguration.displayBattMonitor)
-            {
-                AddBackstageViewPage(typeof(ConfigBatteryMonitoring), rm.GetString("backstageViewPagebatmon.Text"), isConnected && gotAllParams, opt);
-            }
             if (MainV2.DisplayConfiguration.displayCAN)
             {
                 //AddBackstageViewPage(typeof(ConfigHWCAN), "CAN", isConnected, opt);
@@ -350,13 +350,15 @@ namespace MissionPlanner.GCSViews
             {
                 AddBackstageViewPage(typeof(ConfigAM32), "AM32", true, web);
             }
-            AddBackstageViewPage(typeof(ConfigTitanLRS), "TitanLRS Flasher", true, web);
-            AddBackstageViewPage(typeof(ConfigLRSBackpack), "LRS Backpack", true, web);
+            AddBackstageViewPage(typeof(ConfigTitanLRS), "TitanLRS", true, web);
+            AddBackstageViewPage(typeof(ConfigLRSBackpack), "Backpack", true, web);
             AddBackstageViewPage(typeof(ConfigEdgeTXBuddy), "EdgeTX Buddy", true, web);
 
             if (MainV2.DisplayConfiguration.isAdvancedMode)
             {
                 var adv = AddBackstageViewPage(typeof(ConfigAdvanced), "Advanced");
+                // a section has no page of its own, and this one's has tools on it
+                AddBackstageViewPage(typeof(ConfigAdvanced), "Tools", true, adv);
 
                 if (MainV2.DisplayConfiguration.displayTerminal)
                 {
@@ -367,6 +369,8 @@ namespace MissionPlanner.GCSViews
                 {
                     AddBackstageViewPage(typeof(ConfigREPL), "Script REPL", isConnected, adv);
                 }
+
+                AddBackstageViewPage(typeof(ConfigSecureAP), "Security", isDisConnected, adv);
             }
 
 
@@ -407,6 +411,21 @@ namespace MissionPlanner.GCSViews
                     break;
                 }
             }
+
+            // else Install Firmware, while not connected
+            if (backstageView.SelectedPage == null && firmware != null && firmware.Show)
+                BeginInvoke((Action) delegate
+                {
+                    try
+                    {
+                        if (backstageView.SelectedPage == null)
+                            backstageView.ActivatePage(firmware);
+                    }
+                    catch (Exception ex)
+                    {
+                        log.Error(ex);
+                    }
+                });
 
             ThemeManager.ApplyThemeTo(this);
         }

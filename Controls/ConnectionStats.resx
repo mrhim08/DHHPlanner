@@ -697,7 +697,7 @@
     <value>22</value>
   </data>
   <data name="chk_mavlink2.Text" xml:space="preserve">
-    <value>Mavlink 2</value>
+    <value>MAVLink 2</value>
   </data>
   <data name="&gt;&gt;chk_mavlink2.Name" xml:space="preserve">
     <value>chk_mavlink2</value>
@@ -748,7 +748,7 @@
     <value>23</value>
   </data>
   <data name="but_reset.Text" xml:space="preserve">
-    <value>Reset</value>
+    <value>Start over</value>
   </data>
   <data name="&gt;&gt;but_reset.Name" xml:space="preserve">
     <value>but_reset</value>

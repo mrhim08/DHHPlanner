@@ -46,9 +46,12 @@ namespace MissionPlanner.Controls
         // Created with the GL context on first paint.
         private TerrainEngine _terrain;
         private SkyRenderer _sky;
+        private GroundGridRenderer _grid;
         private CloudRenderer _clouds;
         private LineRenderer _lines;
         private MissionOverlay _mission;
+        private FenceOverlay _fence;
+        private PointsOverlay _points;
         private VehicleMarkerOverlay _vehicleMarkers;
         private NerdStatsOverlay _nerdStats;
         private HudOverlay _hudOverlay;
@@ -103,6 +106,7 @@ namespace MissionPlanner.Controls
             new STLModelLoader { CustomSTLPath = _settings.StlPath }.Preload();
 
             InitializeComponent();
+            _releaseTimer.Tick += ReleaseHidden;
             MouseMove += OnMouseMove;
             MouseDown += OnMouseDown;
             MouseUp += OnMouseUp;
@@ -218,6 +222,11 @@ namespace MissionPlanner.Controls
 
         private volatile bool _suspended;
 
+        /// <summary>How long a hidden map keeps its terrain: shown again within it, the ground is there at once.</summary>
+        private const int KeepHiddenMs = 60000;
+
+        private readonly Timer _releaseTimer = new Timer {Interval = KeepHiddenMs};
+
         /// <summary>False while the map is hidden (<see cref="Suspend"/>); telemetry feeds can skip their work then.</summary>
         public bool IsActive
         {
@@ -225,9 +234,9 @@ namespace MissionPlanner.Controls
         }
 
         /// <summary>
-        /// The map was hidden: stops drawing and gives the terrain back (GPU tiles, loader threads, SRTM cells), but
-        /// keeps the control and its GL context. Creating the context took the driver about 1.5 s on the UI thread
-        /// every time the map was shown.
+        /// The map was hidden: stops drawing and loading at once, and gives the terrain back (GPU tiles, loader threads,
+        /// SRTM cells) if it isn't shown again within a minute (<see cref="KeepHiddenMs"/>). It keeps the control and
+        /// its GL context, which took the driver about 1.5 s to create on the UI thread every time the map was shown.
         /// </summary>
         public void Suspend()
         {
@@ -241,12 +250,26 @@ namespace MissionPlanner.Controls
             {
             }
 
-            ReleaseTerrain();
+            _releaseTimer.Stop();
+            _releaseTimer.Start();
         }
 
-        /// <summary>Shown again after <see cref="Suspend"/>; the terrain is rebuilt on the next frame.</summary>
+        private void ReleaseHidden(object sender, EventArgs e)
+        {
+            _releaseTimer.Stop();
+            if (_suspended && !_disposed)
+                ReleaseTerrain();
+        }
+
+        /// <summary>
+        /// Shown again after <see cref="Suspend"/>: with the terrain as it was, or built again from the next frame if it
+        /// has been given back.
+        /// </summary>
         public void Resume()
         {
+            _releaseTimer.Stop();
+            // the feeds are still those from before it was hidden: the vehicles start again from the first fresh one
+            _feedsStale = true;
             _suspended = false;
             // The time it was hidden is not a frame.
             _frameClock.Reset();
@@ -334,9 +357,12 @@ namespace MissionPlanner.Controls
             if (_sky == null)
             {
                 _sky = new SkyRenderer();
+                _grid = new GroundGridRenderer();
                 _clouds = new CloudRenderer();
                 _lines = new LineRenderer();
                 _mission = new MissionOverlay();
+                _fence = new FenceOverlay();
+                _points = new PointsOverlay();
                 _vehicleMarkers = new VehicleMarkerOverlay();
                 _nerdStats = new NerdStatsOverlay();
                 _hudOverlay = new HudOverlay();
@@ -351,7 +377,7 @@ namespace MissionPlanner.Controls
                 }
             }
 
-            // Released while the map is hidden (Suspend) and made again on the first frame after.
+            // Released once the map has been hidden for a while (Suspend) and made again on the first frame after.
             if (_terrain == null)
                 _terrain = new TerrainEngine(_frame, new GMapImagerySource(GoogleSatelliteMapProvider.Instance));
         }
@@ -383,6 +409,12 @@ namespace MissionPlanner.Controls
 
             _frame.Update(_viewCenter.Lat, _viewCenter.Lng);
             UpdateGroundHeight(_viewCenter);
+            if (_restartVehicles)
+            {
+                _restartVehicles = false;
+                ResetVehicles();
+            }
+
             UpdateVehicles();
 
             var cs = MainV2.comPort?.MAV?.cs;
@@ -426,15 +458,24 @@ namespace MissionPlanner.Controls
 
             _sky.Draw(_view, terrainProjection, top, horizon);
 
+            // a floor for what the terrain doesn't cover yet
+            if (_terrain.HasGaps)
+                _grid.Draw(_frame, _camera.X, _camera.Y, _camera.Z, _groundHeight, viewRadius, horizon,
+                    ref terrainProjection, ref _view);
+
             // Pass 1: terrain, and ADS-B depth-tested against it.
             GL.Enable(EnableCap.DepthTest);
             GL.DepthMask(true);
             GL.DepthFunc(DepthFunction.Lequal);
-            _terrain.Draw(ref terrainProjection, ref _view, viewRadius, horizon);
+            _terrain.Draw(ref terrainProjection, ref _view, viewRadius, 2 * Math.Tan(fov / 2) / Height, horizon);
 
             var ownPosition = connected ? (cs?.Location ?? _viewCenter) : _viewCenter;
             _adsb.Draw(_lines, _frame, ownPosition, _settings.AdsbCircleSize, _camera.X, _camera.Y, _camera.Z,
                 _settings.FieldOfView, Width, Height, SmoothMovement, ref terrainProjection, ref _view);
+
+            // the fence's exclusions, hidden behind hills, over the traffic behind them
+            _fence.Draw(_lines, _frame, _groundHeight, connected ? _vehicle.Z : double.NaN, ref terrainProjection,
+                ref _view);
 
             // after the terrain (which hides them behind hills) and traffic (which they veil from behind)
             if (_settings.CloudDensity > 0)
@@ -450,6 +491,8 @@ namespace MissionPlanner.Controls
                 _frame.ToLocal(_viewCenter.Lat, _viewCenter.Lng, out nearX, out nearY);
             _mission.DrawMarkers(_frame, nearX, nearY, _camera.X, _camera.Y, _settings.WaypointMarkerSize,
                 ref overlayProjection, ref _view);
+            _points.Draw(_mission, _frame, nearX, nearY, connected ? _vehicle.Z : double.NaN, _camera.X, _camera.Y,
+                _settings.WaypointMarkerSize, Width, Height, ref overlayProjection, ref _view);
 
             if (connected)
             {
@@ -623,6 +666,7 @@ namespace MissionPlanner.Controls
 
                 timer1?.Stop();
                 timer1?.Dispose();
+                _releaseTimer.Dispose();
                 _adsbToolTip?.Dispose();
                 _settingsToolTip?.Dispose();
                 DisposeRenderers();
@@ -645,9 +689,11 @@ namespace MissionPlanner.Controls
             try
             {
                 _sky.Dispose();
+                _grid.Dispose();
                 _clouds.Dispose();
                 _lines.Dispose();
                 _mission.Dispose();
+                _points.Dispose();
                 _vehicleMarkers.Dispose();
                 DisposeVehicles();
                 _nerdStats.Dispose();

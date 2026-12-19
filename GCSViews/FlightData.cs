@@ -163,11 +163,10 @@ namespace MissionPlanner.GCSViews
         internal static GMapOverlay geofence;
         internal static GMapOverlay photosoverlay;
         internal static GMapOverlay poioverlay = new GMapOverlay("POI");
-        // the orbit centre chosen for the Swarm tab. Only the UI thread touches it.
-        internal static GMapOverlay swarmoverlay = new GMapOverlay("swarm");
         internal static GMapOverlay cameraBounds;
         internal static GMapOverlay rallypointoverlay;
         internal static GMapOverlay tfrpolygons;
+        private readonly NoFly.TfrLayer _tfrLayer;
         internal GMapMarker CurrentGMapMarker;
 
         internal PointLatLng MouseDownStart;
@@ -295,15 +294,6 @@ namespace MissionPlanner.GCSViews
         public readonly List<TabPage> TabListOriginal = new List<TabPage>();
         public Dictionary<string,bool> TabListDisplay = new Dictionary<string, bool>();
 
-        // Default colors for QuickView items (used when no color specified in CSV)
-        Color[] colorsForDefaultQuickView = new Color[] { Color.Blue, Color.Yellow, Color.Pink, Color.LimeGreen, Color.Orange, Color.Aqua, Color.LightCoral, Color.LightSteelBlue, Color.DarkKhaki, Color.LightYellow, Color.Violet, Color.YellowGreen, Color.OrangeRed, Color.Tomato, Color.Teal, Color.CornflowerBlue };
-
-        // Drag and drop for QuickView rearrangement
-        private QuickView _draggedQuickView = null;
-        private Point _dragStartPoint;
-        private Form _dragPreviewForm = null;
-        private System.Windows.Forms.Timer _dragPreviewTimer = null;
-
         Thread thisthread;
 
         int tickStart;
@@ -384,10 +374,6 @@ namespace MissionPlanner.GCSViews
         // Status tab control
         private Controls.StatusControl _statusControl;
 
-        // the Swarm tab is built in code and joins the designer's tabs when they move to the ThemedTabStrip
-        public TabPage tabSwarm;
-        private Controls.SwarmControl _swarmControl;
-
         // the Logs tab, Dataflash Logs and Telemetry Logs, and the telemetry log open for playback
         private LogsPanel _logsPanel;
         private string _tlogOpen;
@@ -411,12 +397,12 @@ namespace MissionPlanner.GCSViews
         };
 
         private static readonly string[] MapTabDefaults = {"tab3DMap", "tabPagemessages", "tabParams", "tabLiveData"};
-        private static readonly string[] RemovedTabDefaults = {"tabGauges", "tabTransponder", "tabSwarm"};
+        private static readonly string[] RemovedTabDefaults = {"tabGauges", "tabTransponder"};
         private const string MapTabOpenDefault = "tab3DMap";
         // the group the two strips share, for their tabs to be dragged between them
         private static readonly object TabGroup = new object();
 
-        // Live Data and the 3D map as tabs, built in code as Swarm is, on either side
+        // Live Data and the 3D map as tabs, built in code, on either side
         public TabPage tabLiveData;
         public TabPage tab3DMap;
 
@@ -712,6 +698,7 @@ namespace MissionPlanner.GCSViews
             ApplySplitRatio(MainH, SettingsKeyMainH);
             ApplySplitRatio(SubMainLeft, SettingsKeySubMainLeft);
             ApplySplitRatio(splitContainer1, SettingsKeyMapBottom);
+            KeepHudTabsRoom();
         }
 
         /// <summary>
@@ -801,6 +788,8 @@ namespace MissionPlanner.GCSViews
                 hudHeight = (int) Math.Round(total * Math.Max(MinSplitRatio, Math.Min(1.0 - MinSplitRatio, ratio)));
 
             hudHeight = Math.Max(split.Width / 2, Math.Min(split.Width, hudHeight));
+            // and the tabs under it their share
+            hudHeight = Math.Min(hudHeight, Math.Max(split.Width / 2, MostHudHeight()));
             hudHeight = Math.Max(0, Math.Min(total - split.SplitterWidth, hudHeight));
             try
             {
@@ -823,6 +812,15 @@ namespace MissionPlanner.GCSViews
             MoveMapControlsAboveTuning();
             AddMapTabs();
             AddAspectRatioItems();
+            AddHudStyleItems();
+            // the satellites the Titan HUD shows with the GPS fix
+            hud1.DataBindings.Add(new System.Windows.Forms.Binding("satcount", bindingSourceHud, "satcount", true));
+
+            // the map's side and the HUD's go to the screen's edges and the bars between them, with no outline round them or
+            // their cells and no gap inside those
+            MainH.BorderStyle = SubMainLeft.BorderStyle = BorderStyle.None;
+            tableMap.CellBorderStyle = TableLayoutPanelCellBorderStyle.None;
+            splitContainer1.Margin = Padding.Empty;
 
             // swapped with the map, the HUD is letterboxed in the map's panel (CenterHudInPanel), the bars black as
             // in its own window
@@ -842,13 +840,6 @@ namespace MissionPlanner.GCSViews
             _statusControl.Dock = DockStyle.Fill;
             tabStatus.Controls.Add(_statusControl);
 
-            // and the Swarm tab
-            _swarmControl = new Controls.SwarmControl();
-            _swarmControl.Dock = DockStyle.Fill;
-            _swarmControl.MapChanged += (sender, e) => UpdateSwarmOverlay();
-            tabSwarm = new TabPage {Name = "tabSwarm", Text = "Swarm"};
-            tabSwarm.Controls.Add(_swarmControl);
-
             // and Live Data's, a tab built here too
             log.Info("Live Data Settings");
             AddLiveData();
@@ -856,9 +847,14 @@ namespace MissionPlanner.GCSViews
             // and the Logs tab's pages, the playback controls moved onto Telemetry Logs
             BuildLogsTab();
 
+            // and the Dashboard's tiles
+            BuildDashboard();
+
             // Replace TabControl with ThemedTabStrip
             ReplaceTabControlWithThemedTabStrip();
-            AddStackedOrbitMenuItem();
+            ArrangeMapMenu();
+            PoiMenu.Fill(addPoiToolStripMenuItem, () => MouseDownStart);
+            contextMenuStripMap.Opening += contextMenuStripMap_Opening;
 
             instance = this;
 
@@ -914,6 +910,11 @@ namespace MissionPlanner.GCSViews
 
             // Initialize FlightDataActions control
             flightDataActions1.Initialize();
+            // its cards as far in as the other tabs': the page's own edge, not the designer's padding as well, which the tab
+            // strip copies to the panel it makes for the tab
+            tabActions.Padding = Padding.Empty;
+            if (flightDataActions1.Parent != null)
+                flightDataActions1.Parent.Padding = Padding.Empty;
 
             // Set up action combobox through FlightDataActions
             flightDataActions1.CMB_action.DataSource = ActionList;
@@ -930,6 +931,10 @@ namespace MissionPlanner.GCSViews
             flightDataActions1.CMB_setwp.SelectedIndex = 0;
 
             // Wire up event handlers to FlightDataActions controls
+            flightDataActions1.BUT_ARM.Click += BUT_ARM_Click;
+            flightDataActions1.BUT_quickauto.Click += BUT_quickauto_Click;
+            flightDataActions1.BUT_quickmanual.Click += BUT_quickmanual_Click;
+            flightDataActions1.BUT_quickrtl.Click += BUT_quickrtl_Click;
             flightDataActions1.BUTactiondo.Click += BUTactiondo_Click;
             flightDataActions1.BUT_setwp.Click += BUT_setwp_Click;
             flightDataActions1.BUT_setmode.Click += BUT_setmode_Click;
@@ -939,11 +944,9 @@ namespace MissionPlanner.GCSViews
             flightDataActions1.modifyandSetSpeed.Click += modifyandSetSpeed_Click;
             flightDataActions1.modifyandSetAlt.Click += modifyandSetAlt_Click;
             flightDataActions1.modifyandSetLoiterRad.Click += modifyandSetLoiterRad_Click;
-            flightDataActions1.BUT_Homealt.Click += BUT_Homealt_Click;
             flightDataActions1.BUT_RAWSensor.Click += BUT_RAWSensor_Click;
             flightDataActions1.BUT_joystick.Click += BUT_joystick_Click;
             flightDataActions1.BUT_SendMSG.Click += BUT_SendMSG_Click;
-            flightDataActions1.BUT_clear_track.Click += BUT_clear_track_Click;
             flightDataActions1.BUT_Reboot.Click += BUT_Reboot_Click;
             flightDataActions1.BUT_abortland.Click += BUT_abortland_Click;
             flightDataActions1.CMB_setwp.DropDown += CMB_setwp_Click;
@@ -972,6 +975,7 @@ namespace MissionPlanner.GCSViews
 
             tfrpolygons = new GMapOverlay("tfrpolygons");
             gMapControl1.Overlays.Add(tfrpolygons);
+            _tfrLayer = new NoFly.TfrLayer(gMapControl1, tfrpolygons);
 
             kmlpolygons = new GMapOverlay("kmlpolygons");
             gMapControl1.Overlays.Add(kmlpolygons);
@@ -999,7 +1003,6 @@ namespace MissionPlanner.GCSViews
 
             gMapControl1.Overlays.Add(poioverlay);
 
-            gMapControl1.Overlays.Add(swarmoverlay);
 
             float gspeedMax = Settings.Instance.GetFloat("GspeedMAX");
             if (gspeedMax != 0)
@@ -1020,6 +1023,7 @@ namespace MissionPlanner.GCSViews
             hud1.SixteenXNine = Settings.Instance.GetBoolean("HUD_SixteenXNine", hud1.SixteenXNine);
             hud1.Freeform = Settings.Instance.GetBoolean("HUD_Freeform", false);
             hud1.displayicons = Settings.Instance.GetBoolean("HUD_showicons", false);
+            hud1.Style = Settings.Instance["HUD_Style"] == nameof(HudStyle.Legacy) ? HudStyle.Legacy : HudStyle.Titan;
 
             // Note: ThemedTabStrip wraps the tabs that don't fit onto more rows (FlatTabs), no need for Multiline
 
@@ -1032,7 +1036,6 @@ namespace MissionPlanner.GCSViews
                 Wind = () => (MainV2.comPort.MAV.cs.wind_dir, MainV2.comPort.MAV.cs.wind_vel),
                 ShowWind = () => Map2DSettings.ShowWind,
                 ShowProgress = () => Map2DSettings.ShowMissionProgress,
-                ZoomTo = ZoomMapTo,
                 Following = () => _follow,
                 // the position in the bottom-left corner: a click changes its coordinates, a right-click copies it
                 Readout = () => Map2DSettings.ShowPosition ? PositionReadout() : default((string, string, string)),
@@ -1049,7 +1052,8 @@ namespace MissionPlanner.GCSViews
             _mapOverlay.ReadoutRightClicked += (s, e) => ShowPositionMenu();
             // the imagery's attribution drawn by the overlay, clear of the position, not in blue under it by the map
             gMapControl1.ShowCopyright = false;
-            gMapControl1.OverlayPanel = _mapOverlay;
+            _mapOverlay.Zoom.ZoomTo = ZoomMapTo;
+            gMapControl1.OverlayPanel = new Controls.MapPanels(gMapControl1, _mapOverlay.Zoom, _mapOverlay);
             TRK_zoom.Visible = false;
             Zoomlevel.Visible = false;
             label1.Visible = false;
@@ -1100,13 +1104,7 @@ namespace MissionPlanner.GCSViews
                 hud1.Dock = DockStyle.Fill;
             }
 
-            // Load dashboard items
-            LoadDashboardItems();
-
             CheckBatteryShow();
-
-            // Enable drag and drop for all existing QuickView controls
-            EnableQuickViewDragDrop();
 
             // make sure the hud user items/warnings/checklist are using the current state
             HUD.Custom.src = MainV2.comPort.MAV.cs;
@@ -1144,148 +1142,6 @@ namespace MissionPlanner.GCSViews
             hud1.doResize();
         }
 
-        private void LoadDashboardItems()
-        {
-            tableLayoutPanelQuick.SuspendLayout();
-
-            try
-            {
-                // Check if we have saved dashboard items
-                bool hasDashboardItems = Settings.Instance.ContainsKey("dashboardItem0");
-
-                if (!hasDashboardItems)
-                {
-                    // No saved config - load defaults from CSV directly
-                    var defaults = LoadQuickViewDefaultsFromCSV();
-                    if (defaults != null)
-                    {
-                        int defaultRows = defaults.GetLength(0);
-                        int defaultCols = defaults.GetLength(1);
-                        setQuickViewRowsCols(defaultCols.ToString(), defaultRows.ToString());
-
-                        // Apply defaults to each QuickView
-                        foreach (Control ctrl in tableLayoutPanelQuick.Controls)
-                        {
-                            if (ctrl is QuickView qv)
-                            {
-                                var pos = tableLayoutPanelQuick.GetPositionFromControl(qv);
-                                if (pos.Row < defaultRows && pos.Column < defaultCols)
-                                {
-                                    var cellDefault = defaults[pos.Row, pos.Column];
-                                    if (cellDefault != null)
-                                    {
-                                        ApplyQuickViewDefault(qv, cellDefault);
-                                    }
-                                }
-                            }
-                        }
-
-                        // Save in new format for next time
-                        SaveQuickViewArrangement();
-                    }
-                    else
-                    {
-                        // Fallback to default 5x3 grid
-                        setQuickViewRowsCols("5", "3");
-                    }
-                    return;
-                }
-
-                // Load layout dimensions from saved settings
-                string rows = Settings.Instance["dashboardRows"] ?? "3";
-                string cols = Settings.Instance["dashboardCols"] ?? "5";
-                setQuickViewRowsCols(cols, rows);
-
-                // Load each dashboard item
-                // Format: row|col|source|label|color|format|scale|offset|isGauge|gaugeMin|gaugeMax
-                for (int i = 0; i < 30; i++)
-                {
-                    string itemData = Settings.Instance["dashboardItem" + i];
-                    if (string.IsNullOrEmpty(itemData))
-                        continue;
-
-                    string[] parts = itemData.Split('|');
-                    if (parts.Length < 11)
-                        continue;
-
-                    int row = int.Parse(parts[0]);
-                    int col = int.Parse(parts[1]);
-                    string source = parts[2];
-                    string label = parts[3];
-                    string color = parts[4];
-                    string format = parts[5];
-                    double scale = double.Parse(parts[6]);
-                    double offset = double.Parse(parts[7]);
-                    bool isGauge = parts[8] == "1";
-                    double gaugeMin = double.Parse(parts[9]);
-                    double gaugeMax = double.Parse(parts[10]);
-
-                    // Optional color-coding fields (older configs won't have these)
-                    bool isColorCoded = false;
-                    double colorRedValue = 0;
-                    double colorYellowValue = 50;
-                    double colorGreenValue = 100;
-                    if (parts.Length >= 15)
-                    {
-                        isColorCoded = parts[11] == "1";
-                        double.TryParse(parts[12], out colorRedValue);
-                        double.TryParse(parts[13], out colorYellowValue);
-                        double.TryParse(parts[14], out colorGreenValue);
-                    }
-
-                    // Find the control at this position
-                    var ctrl = tableLayoutPanelQuick.GetControlFromPosition(col, row);
-                    if (ctrl is QuickView qv)
-                    {
-                        // Handle customfield source
-                        string desc = source;
-                        if (desc.StartsWith("customfield:"))
-                        {
-                            desc = CurrentState.GetCustomField(desc.Substring(12));
-                        }
-
-                        qv.Tag = desc;
-                        qv.desc = !string.IsNullOrEmpty(label) ? label : MainV2.comPort.MAV.cs.GetNameandUnit(desc);
-                        qv.numberformat = !string.IsNullOrEmpty(format) ? format : "0.00";
-
-                        try
-                        {
-                            qv.numberColor = ColorTranslator.FromHtml(color);
-                            qv.numberColorBackup = qv.numberColor;
-                        }
-                        catch { }
-
-                        qv.scale = scale;
-                        qv.offset = offset;
-                        qv.isGauge = isGauge;
-                        qv.gaugeMin = gaugeMin;
-                        qv.gaugeMax = gaugeMax;
-                        qv.isColorCoded = isColorCoded;
-                        qv.colorRedValue = colorRedValue;
-                        qv.colorYellowValue = colorYellowValue;
-                        qv.colorGreenValue = colorGreenValue;
-
-                        qv.DataBindings.Clear();
-                        BindQuickView(qv);
-                    }
-                }
-
-                // For any controls that weren't loaded from settings, set up their bindings
-                foreach (Control ctrl in tableLayoutPanelQuick.Controls)
-                {
-                    if (ctrl is QuickView qv && qv.Tag != null && qv.DataBindings.Count == 0)
-                    {
-                        qv.DataBindings.Clear();
-                        BindQuickView(qv);
-                    }
-                }
-            }
-            finally
-            {
-                tableLayoutPanelQuick.ResumeLayout(true);
-            }
-        }
-
         /// <summary>
         /// Replaces the TabControl with a ThemedTabStrip for better theme support.
         /// </summary>
@@ -1303,9 +1159,6 @@ namespace MissionPlanner.GCSViews
             {
                 tabPages.Add(tabPage);
             }
-
-            // the tab built in code, after Params
-            tabPages.Insert(tabPages.IndexOf(tabParams) + 1, tabSwarm);
 
             // Status before Inspector
             tabPages.Remove(tabStatus);
@@ -1520,8 +1373,6 @@ namespace MissionPlanner.GCSViews
             TabListDisplay.Add(tabTuning.Name, MainV2.DisplayConfiguration.displayTuningTab);
 
             TabListDisplay.Add(tabInspector.Name, MainV2.DisplayConfiguration.displayInspectorTab);
-
-            TabListDisplay.Add(tabSwarm.Name, MainV2.DisplayConfiguration.displaySwarmTab);
         }
 
         // whether a tab is shown at all, as the display configuration has it
@@ -1619,8 +1470,7 @@ namespace MissionPlanner.GCSViews
                 return;
 
             _tabMenu?.Dispose();
-            // no image margin, which is drawn in the system's light color
-            _tabMenu = new ContextMenuStrip {ShowImageMargin = false};
+            _tabMenu = new ContextMenuStrip();
             _tabMenu.Items.Add(new ToolStripMenuItem("Remove", null, (s, e) =>
             {
                 strip.RemoveTab(page);
@@ -1630,12 +1480,14 @@ namespace MissionPlanner.GCSViews
             _tabMenu.Show(strip.Header, at);
         }
 
-        // the right-click menu off the tabs: Reset Tabs, both sides as at a first launch
+        // the right-click menu off the tabs: Reset Tabs, both sides as at a first launch, and that tabs drag between them
         private void ShowStripMenu(Controls.ThemedTabStrip strip, Point at)
         {
             _tabMenu?.Dispose();
-            _tabMenu = new ContextMenuStrip {ShowImageMargin = false};
+            _tabMenu = new ContextMenuStrip();
             _tabMenu.Items.Add(new ToolStripMenuItem("Reset Tabs", null, (s, e) => ResetTabs()));
+            _tabMenu.Items.Add(new ToolStripSeparator());
+            _tabMenu.Items.Add(ThemedMenuRenderer.Hint("Drag a tab to move it between the left and right strips"));
             ThemeManager.ApplyThemeTo(_tabMenu);
             _tabMenu.Show(strip.Header, at);
         }
@@ -1929,11 +1781,6 @@ namespace MissionPlanner.GCSViews
             });
         }
 
-        private void addPoiToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            POI.POIAdd(MouseDownStart);
-        }
-
         private void BUT_abort_script_Click(object sender, EventArgs e)
         {
             if (scriptthread == null || !scriptthread.IsAlive)
@@ -1985,6 +1832,10 @@ namespace MissionPlanner.GCSViews
                             CustomMessageBox.MessageBoxButtons.YesNo) !=
                         CustomMessageBox.DialogResult.Yes)
                         return;
+                // as the toolbar's button asks, until either is told not to again (ToolStripVehicleState)
+                if (!isitarmed && Common.MessageShowAgain("Arm Vehicle", "Please confirm you'd like to ARM the vehicle.", true,
+                        "ArmVehicleConfirmation") != DialogResult.OK)
+                    return;
                 StringBuilder sb = new StringBuilder();
                 var sub = MainV2.comPort.SubscribeToPacketType(MAVLink.MAVLINK_MSG_ID.STATUSTEXT, message =>
                 {
@@ -2036,6 +1887,12 @@ namespace MissionPlanner.GCSViews
                     BinaryLog.ConvertBin(logfile, outfilename);
                 }
             }
+        }
+
+        /// <summary>Clears the path flown from the map, as the 2D map's settings' Clear Track does.</summary>
+        public void ClearTrack()
+        {
+            BUT_clear_track_Click(this, EventArgs.Empty);
         }
 
         private void BUT_clear_track_Click(object sender, EventArgs e)
@@ -2161,17 +2018,57 @@ namespace MissionPlanner.GCSViews
             }
         }
 
+        // how near its target the vehicle counts as there, in meters: WP_RADIUS (a copter's WP_RADIUS_M, WPNAV_RADIUS in cm
+        // before 4.7), or WP_LOITER_RAD where that is 0; a plane's no less than the radius it circles at where it waits
+        // (Loiter, Guided, RTL with RTL_RADIUS where that is set). For the HUD's ETA
+        private float _waypointRadius;
+
+        private float WaypointRadius()
+        {
+            try
+            {
+                var param = MainV2.comPort.MAV.param;
+                double Get(string name) => param.ContainsKey(name) ? param[name].Value : 0;
+                double radius = param.ContainsKey("WP_RADIUS_M") ? Get("WP_RADIUS_M")
+                    : param.ContainsKey("WPNAV_RADIUS") ? Get("WPNAV_RADIUS") / 100
+                    : Get("WP_RADIUS");
+                double loiter = Math.Abs(Get("WP_LOITER_RAD"));
+                var cs = MainV2.comPort.MAV.cs;
+                if (cs.firmware == Firmwares.ArduPlane)
+                {
+                    if (string.Equals(cs.mode, "RTL", StringComparison.OrdinalIgnoreCase) && Get("RTL_RADIUS") != 0)
+                        loiter = Math.Abs(Get("RTL_RADIUS"));
+                    radius = Math.Max(radius, loiter);
+                }
+                else if (radius == 0)
+                {
+                    radius = loiter;
+                }
+                _waypointRadius = (float) radius;
+            }
+            catch (Exception)
+            {
+                // the list changing as a download fills it: as it was
+            }
+
+            return _waypointRadius;
+        }
+
+        // upstream's button, which the designer keeps hidden: the 2D map's settings have it
         private void BUT_Homealt_Click(object sender, EventArgs e)
         {
-            if (MainV2.comPort.MAV.cs.altoffsethome != 0)
-            {
-                MainV2.comPort.MAV.cs.altoffsethome = 0;
-            }
-            else
-            {
-                MainV2.comPort.MAV.cs.altoffsethome =
-                    (float) (-MainV2.comPort.MAV.cs.HomeAlt / CurrentState.multiplieralt);
-            }
+            Map2DSettings.AltAmsl = !Map2DSettings.AltAmsl;
+            ShowAltAmsl();
+        }
+
+        // the vehicle's altitude above sea level while the 2D map's settings have it so (Alt AMSL), else above home: home's
+        // height added once home is known and as it moves, for the vehicle shown
+        private void ShowAltAmsl()
+        {
+            var cs = MainV2.comPort.MAV.cs;
+            var offset = Map2DSettings.AltAmsl ? (float) (-cs.HomeAlt / CurrentState.multiplieralt) : 0;
+            if (cs.altoffsethome != offset)
+                cs.altoffsethome = offset;
         }
 
         private void BUT_joystick_Click(object sender, EventArgs e)
@@ -2749,7 +2646,7 @@ namespace MissionPlanner.GCSViews
             }
 
             if (
-                CustomMessageBox.Show("Are you sure you want to do " + flightDataActions1.CMB_action.Text + " ?", "Action",
+                CustomMessageBox.Show("Are you sure you want to do " + flightDataActions1.CMB_action.Text.Replace('_', ' ') + "?", "Action",
                     MessageBoxButtons.YesNo) == (int) DialogResult.Yes)
             {
                 try
@@ -2940,8 +2837,8 @@ namespace MissionPlanner.GCSViews
         }
 
         /// <summary>
-        /// Hides the 3D map without disposing it: it stops drawing and frees its terrain, but keeps its GL context,
-        /// which took the driver about 1.5 s on the UI thread to create every time the map was shown.
+        /// Hides the 3D map without disposing it: it stops drawing and loading, and frees its terrain after a minute, but
+        /// keeps its GL context, which took the driver about 1.5 s on the UI thread to create every time the map was shown.
         /// </summary>
         public void Hide3DMap()
         {
@@ -3075,8 +2972,7 @@ namespace MissionPlanner.GCSViews
         {
             if (_positionMenu == null)
             {
-                // no image margin, which is drawn in the system's light color
-                _positionMenu = new ContextMenuStrip {ShowImageMargin = false};
+                _positionMenu = new ContextMenuStrip();
                 _copyLocation = new ToolStripMenuItem("Copy Location", null, (s, e) => CopyText(LocationText()));
                 _copyAll = new ToolStripMenuItem("Copy All", null, (s, e) => CopyText(ReadoutText()));
                 _positionMenu.Items.Add(_copyLocation);
@@ -3734,20 +3630,6 @@ namespace MissionPlanner.GCSViews
             }
         }
 
-        private void NumberToBindingType(object sender, ConvertEventArgs e)
-        {
-
-        }
-
-        private void BindingTypeToNumber(object sender, ConvertEventArgs e)
-        {
-            if(e.Value is Boolean)
-            {
-                var ans = (bool)e.Value;
-                e.Value = ans ? 1 : 0;
-            }
-        }
-
         void chk_log_CheckedChanged(object sender, EventArgs e)
         {
             if (((CheckBox) sender).Checked)
@@ -3783,31 +3665,24 @@ namespace MissionPlanner.GCSViews
             if (count == _lastWaypointCount)
                 return;
 
+            // the main loop asks for it too; the list itself, as it opens, needs it filled at once
+            if (InvokeRequired)
+            {
+                BeginInvoke((Action) UpdateWaypointDropdown);
+                return;
+            }
+
             _lastWaypointCount = count;
 
-            this.BeginInvoke((Action)(() =>
-            {
-                flightDataActions1.CMB_setwp.Items.Clear();
+            // the one picked stays, if the mission still goes that far
+            var list = flightDataActions1.CMB_setwp;
+            int picked = list.SelectedIndex;
+            list.Items.Clear();
+            list.Items.Add("0 (Home)");
+            for (int z = 1; z < count; z++)
+                list.Items.Add(z.ToString());
 
-                for (int z = 0; z < count; z++)
-                {
-                    if (z == 0)
-                        flightDataActions1.CMB_setwp.Items.Add("0 (Home)");
-                    else
-                        flightDataActions1.CMB_setwp.Items.Add(z.ToString());
-                }
-
-                if (flightDataActions1.CMB_setwp.Items.Count > 0)
-                    flightDataActions1.CMB_setwp.SelectedIndex = 0;
-            }));
-        }
-
-        private void deleteToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            if (CurrentGMapMarker == null || !(CurrentGMapMarker is GMapMarkerPOI))
-                return;
-
-            POI.POIDelete((GMapMarkerPOI) CurrentGMapMarker);
+            list.SelectedIndex = picked > 0 && picked < list.Items.Count ? picked : 0;
         }
 
         /// <summary>
@@ -3925,6 +3800,9 @@ namespace MissionPlanner.GCSViews
                 },
                 new[]
                 {
+                    new LogAction("Log Index",
+                        "List the logs of a folder with each one's flight on the map, how long and how far it went",
+                        LogIndex.ShowWindow),
                     new LogAction(but_dflogtokml.Text, "Make KML and GPX files of the flights in .bin or .log logs",
                         () => but_dflogtokml_Click(but_dflogtokml, EventArgs.Empty)) {SeparatorBefore = true},
                     dataflash.FirstPersonKml,
@@ -3962,6 +3840,12 @@ namespace MissionPlanner.GCSViews
             tabTLogs.Controls.Remove(tableLayoutPanelLogs);
             _logsPanel = new LogsPanel(dataflash, telemetry) {Dock = DockStyle.Fill};
             tabTLogs.Controls.Add(_logsPanel);
+        }
+
+        /// <summary>Adds a log tool to the Logs tab's Tools menu, for plugins.</summary>
+        public void AddLogTool(LogAction tool)
+        {
+            _logsPanel.Dataflash.AddTool(tool);
         }
 
         // Play: the log picked in the Logs tab's list if it isn't the one open, else the one open played or paused
@@ -4036,6 +3920,10 @@ namespace MissionPlanner.GCSViews
             UpdateHudSplitLock();
             foreach (var split in new[] {MainH, SubMainLeft, splitContainer1})
                 SplitterBar.OnDragEnded(split, SaveSplitRatios);
+            // the middle bar, and the HUD's own (freeform), no farther than leaves the tabs under the HUD their share
+            SplitterBar.SetMost(MainH, MostHudSideWidth);
+            SplitterBar.SetMost(SubMainLeft, () => hud1.Parent == SubMainLeft.Panel1 ? MostHudHeight() : int.MaxValue);
+            SubMainLeft.SizeChanged += (o, args) => KeepHudTabsRoomLater();
 
             POI.POIModified += POI_POIModified;
 
@@ -4125,6 +4013,7 @@ namespace MissionPlanner.GCSViews
                 // HUD setting its own height (4:3 or 16:9) would make it fill the width otherwise. Freeform, its
                 // split is set now the widths are known.
                 _hudLayoutReady = true;
+                KeepHudTabsRoom();
                 if (hud1.Freeform && hud1.Parent == SubMainLeft.Panel1)
                     ApplyFreeformHudSplit();
                 SubMainLeft.Panel1.PerformLayout();
@@ -4163,79 +4052,83 @@ namespace MissionPlanner.GCSViews
                 MainV2.cam.camimage += cam_camimage;
             }
 
-            // QUAD
-            if (MainV2.comPort.MAV.param.ContainsKey("WP_SPEED_MAX"))
-            {
-                try
-                {
-                    flightDataActions1.modifyandSetSpeed.Value = (decimal) ((float) MainV2.comPort.MAV.param["WP_SPEED_MAX"] / 100.0);
-                }
-                catch
-                {
-                    flightDataActions1.modifyandSetSpeed.Enabled = false;
-                }
-            }
-            // plane 3.7 and below with airspeed, uses ARSPD_ENABLE:
-            else if ((MainV2.comPort.MAV.param.ContainsKey("TRIM_ARSPD_CM") &&
-                      MainV2.comPort.MAV.param.ContainsKey("ARSPD_ENABLE")
-                      && MainV2.comPort.MAV.param.ContainsKey("ARSPD_USE") &&
-                      (float) MainV2.comPort.MAV.param["ARSPD_ENABLE"] == 1
-                      && (float) MainV2.comPort.MAV.param["ARSPD_USE"] == 1) ||
-                     // plane 3.8 and above with airspeed as per plane 3.7 to plane 3.8 migration wiki page, no longer uses ARSPD_ENABLE, uses ARSPD_TYPE instead:
-                     (MainV2.comPort.MAV.param.ContainsKey("TRIM_ARSPD_CM") &&
-                      MainV2.comPort.MAV.param.ContainsKey("ARSPD_TYPE")
-                      && MainV2.comPort.MAV.param.ContainsKey("ARSPD_USE") &&
-                      (float) MainV2.comPort.MAV.param["ARSPD_TYPE"] > 0
-                      && (float) MainV2.comPort.MAV.param["ARSPD_USE"] == 1))
-            {
-                try
-                {
-                    flightDataActions1.modifyandSetSpeed.Value = (decimal) ((float) MainV2.comPort.MAV.param["TRIM_ARSPD_CM"] / 100.0);
-                }
-                catch
-                {
-                    flightDataActions1.modifyandSetSpeed.Enabled = false;
-                }
-            } // plane without airspeed
-            else if (MainV2.comPort.MAV.param.ContainsKey("TRIM_THROTTLE") &&
-                     MainV2.comPort.MAV.param.ContainsKey("ARSPD_USE")
-                     && (float) MainV2.comPort.MAV.param["ARSPD_USE"] == 0)
-            {
-                try
-                {
-                    flightDataActions1.modifyandSetSpeed.Value = (decimal) (float) MainV2.comPort.MAV.param["TRIM_THROTTLE"];
-                }
-                catch
-                {
-                    flightDataActions1.modifyandSetSpeed.Enabled = false;
-                }
-
-                // percent
-                flightDataActions1.modifyandSetSpeed.ButtonText = "Apply";
-            }
-
+            // the speed it flies at, to change it from: in m/s, as it is sent (modifyandSetSpeed_Click), and for a plane no
+            // faster or slower than it takes one
             try
             {
-                if (MainV2.comPort.MAV.param.ContainsKey("LOITER_RAD"))
-                    flightDataActions1.modifyandSetLoiterRad.Value =
-                        (decimal) ((float) MainV2.comPort.MAV.param["LOITER_RAD"] * CurrentState.multiplierdist);
+                var param = MainV2.comPort.MAV.param;
+                var box = flightDataActions1.modifyandSetSpeed;
+                var limits = AirspeedLimits();
+                box.Minimum = limits.HasValue ? (decimal) limits.Value.Min : 0;
+                box.Maximum = limits.HasValue ? (decimal) limits.Value.Max : 100;
+                double speed = Utilities.Mission.MissionEstimate.Vehicle
+                    .Of(MainV2.comPort.MAV.cs.vehicleClass, 0, name => param[name]?.Value).Speed;
+                box.Value = (decimal) Math.Max((double) box.Minimum, Math.Min(speed, (double) box.Maximum));
             }
-            catch
+            catch (Exception ex)
             {
-                flightDataActions1.modifyandSetLoiterRad.Enabled = false;
+                // a parameter read gives up while a download holds the list, which raises this again once done
+                log.Warn("Could not read the vehicle's speed", ex);
             }
 
+            ShowLoiterRadius();
+        }
+
+        // the parameter the vehicle circles by: a plane's WP_LOITER_RAD, or an older one's LOITER_RAD
+        private static string LoiterRadiusParam()
+        {
+            var param = MainV2.comPort.MAV.param;
+            if (param.ContainsKey("WP_LOITER_RAD"))
+                return "WP_LOITER_RAD";
+            if (param.ContainsKey("LOITER_RAD"))
+                return "LOITER_RAD";
+            return MainV2.comPort.MAV.cs.firmware == Firmwares.ArduPlane ? "WP_LOITER_RAD" : null;
+        }
+
+        // the Actions tab's loiter radius at the vehicle's, as given or as last heard, else 80 m
+        private void ShowLoiterRadius(double? meters = null)
+        {
             try
             {
-                if (MainV2.comPort.MAV.param.ContainsKey("WP_LOITER_RAD"))
-                {
-                    flightDataActions1.modifyandSetLoiterRad.Value =
-                        (decimal) ((float) MainV2.comPort.MAV.param["WP_LOITER_RAD"] * CurrentState.multiplierdist);
-                }
+                var name = LoiterRadiusParam();
+                var param = MainV2.comPort.MAV.param;
+                double radius = meters ?? (name != null && param.ContainsKey(name) ? (float) param[name] : 80);
+                var box = flightDataActions1.modifyandSetLoiterRad;
+                box.Value = (decimal) Math.Max((double) box.Minimum, Math.Min((double) box.Maximum, radius * CurrentState.multiplierdist));
             }
-            catch
+            catch (Exception ex)
             {
-                flightDataActions1.modifyandSetLoiterRad.Enabled = false;
+                log.Warn("Could not show the loiter radius", ex);
+            }
+        }
+
+        private bool _readingLoiterRadius;
+
+        // then as the vehicle has it now, asked each time the Actions tab shows, off the window's thread
+        private async void ReadLoiterRadius()
+        {
+            var name = LoiterRadiusParam();
+            var port = MainV2.comPort;
+            if (name == null || _readingLoiterRadius || port.BaseStream == null || !port.BaseStream.IsOpen)
+                return;
+
+            _readingLoiterRadius = true;
+            try
+            {
+                uint sysid = port.MAV.sysid;
+                byte compid = port.MAV.compid;
+                var radius = await Task.Run(() => port.GetParamAsync(sysid, compid, name)).ConfigureAwait(true);
+                if (port == MainV2.comPort && !IsDisposed)
+                    ShowLoiterRadius(radius);
+            }
+            catch (Exception ex)
+            {
+                // no answer, or a parameter download holding the link: what was shown stays
+                log.Info("Could not read " + name, ex);
+            }
+            finally
+            {
+                _readingLoiterRadius = false;
             }
         }
 
@@ -4794,11 +4687,6 @@ namespace MissionPlanner.GCSViews
                 MainH.Panel1Collapsed = false;
         }
 
-        private void loadFileToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            POI.POILoad();
-        }
-
         private void mainloop()
         {
             threadrun = true;
@@ -5280,8 +5168,11 @@ namespace MissionPlanner.GCSViews
                                         MainV2.comPort.MAV.cs.PlannedHomeLocation.Alt / CurrentState.multiplieralt, "H");
                                 }
 
+                                // in order, which the dictionary doesn't keep; the first is home
+                                var mission_items = MainV2.comPort.MAV.wps.OrderBy(a => a.Key).Skip(1)
+                                    .Select(a => (Locationwp) a.Value).ToList();
+
                                 GMapOverlay activeOverlay;
-                                List<PointLatLngAlt> activePointlist;
 
                                 if (Settings.Instance.GetBoolean("UseWPOverlay2", true))
                                 {
@@ -5290,27 +5181,20 @@ namespace MissionPlanner.GCSViews
                                         VehicleClass = MainV2.comPort.MAV.cs.vehicleClass,
                                         ShowPlusMarkers = false,
                                     };
+                                    // same id as the legacy overlay, so toggling "Use Legacy Overlay" replaces it
+                                    wpOverlay2.overlay.Id = "WPOverlay";
                                     activeOverlay = wpOverlay2.overlay;
-                                    activePointlist = wpOverlay2.pointlist;
 
-                                    List<Locationwp> mission_items;
-                                    mission_items = MainV2.comPort.MAV.wps.Values.Select(a => (Locationwp) a).ToList();
-                                    mission_items.RemoveAt(0);
-
+                                    // the radius of the loiters that don't have their own
                                     wpOverlay2.CreateOverlay(homeplla,
                                         mission_items,
-                                        0 / CurrentState.multiplieralt, 0 / CurrentState.multiplieralt,
+                                        0, MainV2.comPort.MAV.param["WP_LOITER_RAD"]?.Value ?? 0,
                                         CurrentState.multiplieralt);
                                 }
                                 else
                                 {
                                     var wpOverlay = new WPOverlay();
                                     activeOverlay = wpOverlay.overlay;
-                                    activePointlist = wpOverlay.pointlist;
-
-                                    List<Locationwp> mission_items;
-                                    mission_items = MainV2.comPort.MAV.wps.Values.Select(a => (Locationwp) a).ToList();
-                                    mission_items.RemoveAt(0);
 
                                     wpOverlay.CreateOverlay(homeplla,
                                         mission_items,
@@ -5332,29 +5216,15 @@ namespace MissionPlanner.GCSViews
                                 {
                                     distanceBar1.ClearWPDist();
 
-                                    var i = -1;
-                                    var travdist = 0.0;
-                                    if (activePointlist.Count > 0)
+                                    var legs = MissionProgress.Legs(homeplla, mission_items,
+                                        (int) MainV2.comPort.MAV.cs.wpno, out var travdist);
+                                    foreach (var leg in legs)
                                     {
-                                        var lastplla = activePointlist.Where(a => a != null).FirstOrDefault();
-                                        foreach (var plla in activePointlist)
-                                        {
-                                            i++;
-                                            if (plla == null)
-                                                continue;
-
-                                            var dist = lastplla.GetDistance(plla);
-
-                                            distanceBar1.AddWPDist((float) dist);
-
-                                            if (i <= MainV2.comPort.MAV.cs.wpno)
-                                            {
-                                                travdist += dist;
-                                            }
-                                        }
+                                        distanceBar1.AddWPDist((float) leg);
                                     }
 
-                                    travdist -= MainV2.comPort.MAV.cs.wp_dist;
+                                    // which is in the planner's distance unit
+                                    travdist -= MainV2.comPort.MAV.cs.wp_dist / CurrentState.multiplierdist;
 
                                     if (MainV2.comPort.MAV.cs.mode.ToUpper() == "AUTO")
                                         distanceBar1.traveleddist = (float) travdist;
@@ -5379,7 +5249,8 @@ namespace MissionPlanner.GCSViews
 
                             geofence.Clear();
 
-                            var fenceoverlay = new WPOverlay();
+                            // its outlines, without PLAN's dots at the corners
+                            var fenceoverlay = new WPOverlay {FenceCorners = false};
                             fenceoverlay.overlay.Id = "fence";
 
                             fenceoverlay.CreateOverlay(PointLatLngAlt.Zero,
@@ -5949,9 +5820,12 @@ namespace MissionPlanner.GCSViews
         {
             try
             {
-                await MainV2.comPort.doCommandAsync(MainV2.comPort.MAV.sysid, MainV2.comPort.MAV.compid,
+                // the vehicle takes it only in Auto and Guided, and a plane only within its airspeed limits: it says FAILED
+                // otherwise, which is said here as why
+                if (!await MainV2.comPort.doCommandAsync(MainV2.comPort.MAV.sysid, MainV2.comPort.MAV.compid,
                         MAVLink.MAV_CMD.DO_CHANGE_SPEED, 0, (float) flightDataActions1.modifyandSetSpeed.Value, 0, 0, 0, 0, 0)
-                    .ConfigureAwait(true);
+                    .ConfigureAwait(true))
+                    CustomMessageBox.Show(SpeedRefused(), Strings.ERROR);
             }
             catch
             {
@@ -5961,6 +5835,31 @@ namespace MissionPlanner.GCSViews
 
         private void modifyandSetSpeed_ParentChanged(object sender, EventArgs e)
         {
+        }
+
+        // a plane's AIRSPEED_MIN and AIRSPEED_MAX (ARSPD_FBW_ before 4.5), in m/s, where it has them
+        private static (double Min, double Max)? AirspeedLimits()
+        {
+            if (MainV2.comPort.MAV.cs.firmware != Firmwares.ArduPlane)
+                return null;
+            var param = MainV2.comPort.MAV.param;
+            var min = new[] {"AIRSPEED_MIN", "ARSPD_FBW_MIN"}.FirstOrDefault(param.ContainsKey);
+            var max = new[] {"AIRSPEED_MAX", "ARSPD_FBW_MAX"}.FirstOrDefault(param.ContainsKey);
+            if (min == null || max == null || param[max].Value <= param[min].Value)
+                return null;
+            return (param[min].Value, param[max].Value);
+        }
+
+        // why the vehicle didn't take a speed
+        private static string SpeedRefused()
+        {
+            var mode = MainV2.comPort.MAV.cs.mode ?? "";
+            if (!mode.Equals("Auto", StringComparison.OrdinalIgnoreCase) && !mode.Equals("Guided", StringComparison.OrdinalIgnoreCase))
+                return "The vehicle changes its speed only in Auto and Guided.";
+            var limits = AirspeedLimits();
+            return limits.HasValue
+                ? $"The vehicle takes a speed between {limits.Value.Min:0.#} and {limits.Value.Max:0.#} m/s."
+                : Strings.CommandFailed;
         }
 
         void mymap_Paint(object sender, PaintEventArgs e)
@@ -6125,6 +6024,12 @@ namespace MissionPlanner.GCSViews
             }
         }
 
+        /// <summary>The map's TFRs shown or hidden as their setting (<see cref="MainV2.ShowTFR"/>) changes.</summary>
+        internal void UpdateTfrs()
+        {
+            _tfrLayer.Update();
+        }
+
         void NoFly_NoFlyEvent(object sender, NoFly.NoFly.NoFlyEventArgs e)
         {
             BeginInvoke((Action) delegate
@@ -6154,65 +6059,76 @@ namespace MissionPlanner.GCSViews
         void POI_POIModified(object sender, EventArgs e)
         {
             POI.UpdateOverlay(poioverlay);
+            // one that was under the pointer is another now, or gone
+            if (CurrentGMapMarker is GMapMarkerPOI)
+                CurrentGMapMarker = null;
         }
 
-        // "Stacked Orbit Here" on the map menu, after the fly-to items: the point clicked becomes the centre the
-        // Swarm tab stacks its aircraft around
-        private void AddStackedOrbitMenuItem()
+        // one on the 2D map has a menu of its own; the 3D map opens this one too
+        private void contextMenuStripMap_Opening(object sender, CancelEventArgs e)
         {
-            var item = new ToolStripMenuItem("Stacked Orbit Here") {Name = "stackedOrbitHereToolStripMenuItem"};
-            item.Click += stackedOrbitHereToolStripMenuItem_Click;
-            contextMenuStripMap.Items.Insert(contextMenuStripMap.Items.IndexOf(flyToCoordsToolStripMenuItem) + 1, item);
-        }
+            MovePluginItemsToMisc();
 
-        private void stackedOrbitHereToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            if (MouseDownStart.Lat == 0.0 || MouseDownStart.Lng == 0.0)
-            {
-                CustomMessageBox.Show(Strings.BadCoords, Strings.ERROR);
+            if (contextMenuStripMap.SourceControl != gMapControl1)
                 return;
-            }
 
-            _swarmControl.SetCentre(new PointLatLngAlt(MouseDownStart.Lat, MouseDownStart.Lng));
-
-            // nothing is sent from here: the tab shows the stack and has the Send button (added back if it was removed)
-            if (!ShowTabPage(tabSwarm))
-                CustomMessageBox.Show("The center is set. The display configuration hides the Swarm tab, which sends the stack.",
-                    "Stacked Orbit");
+            PoiMenu.ShowInstead(gMapControl1, poioverlay, e, goHereToolStripMenuItem.Text, point =>
+            {
+                MouseDownStart = point.Position;
+                goHereToolStripMenuItem_Click(this, EventArgs.Empty);
+            });
         }
 
-        // the orbit centre on the map, with the circle the widest of the ticked aircraft will fly
-        private void UpdateSwarmOverlay()
+        // The map's menu by what its items are for. The designer's list is upstream's, left for its changes to merge: under
+        // the fly-to items and the POIs, which stay as they are there, the rest of flying, then the camera and home
+        private void ArrangeMapMenu()
         {
-            if (InvokeRequired)
+            var camera = new ToolStripMenuItem("Camera/gimbal") {Name = "cameraToolStripMenuItem"};
+            camera.DropDownItems.AddRange(new ToolStripItem[]
             {
-                BeginInvoke((Action) UpdateSwarmOverlay);
-                return;
-            }
+                pointCameraHereToolStripMenuItem, PointCameraCoordsToolStripMenuItem1, triggerCameraToolStripMenuItem,
+                onOffCameraOverlapToolStripMenuItem, new ToolStripSeparator(), gimbalVideoFullSizedToolStripMenuItem,
+                gimbalVideoMiniToolStripMenuItem, gimbalVideoPopOutToolStripMenuItem
+            });
 
-            swarmoverlay.Markers.Clear();
+            // what is seldom wanted in flight, at the very bottom
+            _miscMenu = new ToolStripMenuItem("Misc") {Name = "miscToolStripMenuItem"};
+            _miscMenu.DropDownItems.Add(jumpToTagToolStripMenuItem);
 
-            var centre = _swarmControl.Centre;
-            if (centre != null)
+            // upstream's, which opens the planner in place of this map: the PLAN screen is for that here
+            flightPlannerToolStripMenuItem.Visible = false;
+            // its items are the camera's
+            gimbalVideoToolStripMenuItem.Visible = false;
+            // a copter's, but there for every vehicle
+            takeOffToolStripMenuItem.Visible = false;
+
+            // added again, an item moves to the end
+            contextMenuStripMap.Items.AddRange(new ToolStripItem[]
             {
-                var point = new PointLatLng(centre.Lat, centre.Lng);
-                var marker = new GMarkerGoogle(point, GMarkerGoogleType.orange)
-                {
-                    ToolTipMode = MarkerTooltipMode.OnMouseOver,
-                    ToolTipText = "Stacked Orbit",
-                    Tag = "Stacked Orbit"
-                };
-                swarmoverlay.Markers.Add(marker);
-                swarmoverlay.Markers.Add(new GMapMarkerRect(point)
-                {
-                    InnerMarker = marker,
-                    wprad = _swarmControl.OrbitRadiusM ?? 0,
-                    Color = Color.Orange
-                });
-            }
-
-            gMapControl1.Invalidate();
+                new ToolStripSeparator(), camera, setHomeHereToolStripMenuItem, flightPlannerToolStripMenuItem,
+                gimbalVideoToolStripMenuItem, takeOffToolStripMenuItem, new ToolStripSeparator(), _miscMenu
+            });
         }
+
+        private ToolStripMenuItem _miscMenu;
+
+        // the plugins' items that go in Misc, by their names: Stats, which asks for a folder of logs, and External Guided,
+        // which has the vehicle follow a file another program writes
+        private static readonly string[] MiscPluginItems = {"Stats", "External Guided"};
+
+        // Plugins add their items once they are loaded, after the menu is arranged, so they are moved as it opens. External
+        // Guided's is a label, which isn't a menu's item, and builds of both have added theirs hidden: shown, and a label by an
+        // item that clicks it.
+        private void MovePluginItemsToMisc()
+        {
+            foreach (var item in contextMenuStripMap.Items.Cast<ToolStripItem>().Where(a => MiscPluginItems.Contains(a.Text)).ToList())
+            {
+                contextMenuStripMap.Items.Remove(item);
+                item.Visible = true;
+                _miscMenu.DropDownItems.Add(item is ToolStripMenuItem ? item : new ToolStripMenuItem(item.Text, null, (s, a) => item.PerformClick()));
+            }
+        }
+
 
         private void PointCameraCoordsToolStripMenuItem1_Click(object sender, EventArgs e)
         {
@@ -6283,16 +6199,6 @@ namespace MissionPlanner.GCSViews
             {
                 CustomMessageBox.Show(Strings.CommandFailed, Strings.ERROR);
             }
-        }
-
-        private void quickView_DoubleClick(object sender, EventArgs e)
-        {
-            if (MainV2.DisplayConfiguration.lockQuickView)
-                return;
-
-            new QuickViewOptions((QuickView)sender).ShowDialog();
-            ThemeManager.ApplyThemeTo(tabQuick); // Reset color to theme default if needed
-            Activate(); // Update new settings
         }
 
         /// <summary>
@@ -6400,11 +6306,6 @@ namespace MissionPlanner.GCSViews
             scriptrunning = false;
         }
 
-        private void saveFileToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            POI.POISave();
-        }
-
         /// <summary>The old list of the tabs under the HUD, for plugins; the user's arrangement isn't touched.</summary>
         public void saveTabControlActions()
         {
@@ -6492,6 +6393,41 @@ namespace MissionPlanner.GCSViews
             };
         }
 
+        /// <summary>
+        /// The HUD's right-click HUD Style: Titan (HUD.Titan.cs) or Legacy, the HUD drawn by HUD.cs. Both take their
+        /// colors from the theme, Alt Ground Color's too.
+        /// </summary>
+        private void AddHudStyleItems()
+        {
+            var choices = new[]
+            {
+                (Text: "Titan", Style: HudStyle.Titan),
+                (Text: "Legacy", Style: HudStyle.Legacy)
+            };
+
+            var styleItem = new ToolStripMenuItem("HUD Style");
+            foreach (var choice in choices)
+            {
+                var item = new ToolStripMenuItem(choice.Text);
+                item.Click += (s, e) => SetHudStyle(choice.Style);
+                styleItem.DropDownItems.Add(item);
+            }
+
+            styleItem.DropDownOpening += (s, e) =>
+            {
+                for (int i = 0; i < choices.Length; i++)
+                    ((ToolStripMenuItem) styleItem.DropDownItems[i]).Checked = hud1.Style == choices[i].Style;
+            };
+
+            contextMenuStripHud.Items.Insert(0, styleItem);
+        }
+
+        private void SetHudStyle(HudStyle style)
+        {
+            hud1.Style = style;
+            Settings.Instance["HUD_Style"] = style.ToString();
+        }
+
         private void SetHudAspect(bool sixteenXNine, bool freeform)
         {
             hud1.Freeform = freeform;
@@ -6504,6 +6440,8 @@ namespace MissionPlanner.GCSViews
                 CenterHudInPanel(MainH.Panel2);
             hud1.doResize();
             hud1.Invalidate();
+            // a taller shape for the width it has
+            KeepHudTabsRoom();
             UpdateHudSplitLock();
         }
 
@@ -6511,6 +6449,74 @@ namespace MissionPlanner.GCSViews
         /// The bar under the HUD is held while the HUD is above the tabs at 4:3 or 16:9, where its shape sets the split
         /// (hud1_Resize); freeform, or swapped with the map, it moves.
         /// </summary>
+        // the share of the HUD's side's height the tabs under the HUD keep, however wide the side is made
+        private const double LeastHudTabsShare = 0.15;
+
+        /// <summary>
+        /// The widest the middle split can make the HUD's side and leave the tabs under the HUD their share of its height:
+        /// the HUD's height follows its width, at 4:3 or 16:9, and freeform is no less than half of it. No limit while the
+        /// HUD isn't above the tabs.
+        /// </summary>
+        private int MostHudSideWidth()
+        {
+            if (hud1.Parent != SubMainLeft.Panel1 || SubMainLeft.Panel1Collapsed || SubMainLeft.Height <= 0)
+                return int.MaxValue;
+
+            // the HUD's width for its height, as HUD.OnResize has it, and the side's edges past the HUD's own width
+            double widthPerHeight = hud1.Freeform ? 2 : hud1.SixteenXNine ? 1.777 : 1.333;
+            int edges = Math.Max(0, MainH.SplitterDistance - hud1.Width);
+            return (int) Math.Floor(MostHudHeight() * widthPerHeight) + edges;
+        }
+
+        // the HUD's height that leaves the tabs under it their share
+        private int MostHudHeight()
+        {
+            int tabs = (int) Math.Ceiling(SubMainLeft.Height * LeastHudTabsShare);
+            return Math.Max(0, SubMainLeft.Height - tabs - SubMainLeft.SplitterWidth);
+        }
+
+        /// <summary>
+        /// The middle split brought in as far as leaves the tabs under the HUD their share, where it is wider: after the
+        /// side gets shorter (the window), the HUD taller for its width (its shape), the HUD is put back above the tabs, or
+        /// the saved layout is applied.
+        /// </summary>
+        private void KeepHudTabsRoom()
+        {
+            // until the startup layout is done the panels have the designer's sizes
+            if (!_hudLayoutReady || IsDisposed)
+                return;
+
+            int most = MostHudSideWidth();
+            if (most == int.MaxValue || MainH.SplitterDistance <= most)
+                return;
+
+            try
+            {
+                MainH.SplitterDistance = Math.Max(MainH.Panel1MinSize, most);
+                log.InfoFormat("Middle split brought in to {0} for the tabs under the HUD", MainH.SplitterDistance);
+            }
+            catch (Exception ex) when (ex is ArgumentException || ex is InvalidOperationException)
+            {
+                // no room
+            }
+        }
+
+        private bool _keepHudTabsRoomPending;
+
+        // the same once the layout under way is done, once however often it is asked for
+        private void KeepHudTabsRoomLater()
+        {
+            if (_keepHudTabsRoomPending || !IsHandleCreated || IsDisposed)
+                return;
+
+            _keepHudTabsRoomPending = true;
+            BeginInvoke((Action) (() =>
+            {
+                _keepHudTabsRoomPending = false;
+                KeepHudTabsRoom();
+            }));
+        }
+
         private void UpdateHudSplitLock()
         {
             bool held = hud1.Parent == SubMainLeft.Panel1 && !hud1.Freeform;
@@ -6583,76 +6589,6 @@ namespace MissionPlanner.GCSViews
             BeginInvoke((Action) delegate { gMapControl1.Bearing = (int) ((MainV2.comPort.MAV.cs.yaw + 360) % 360); });
         }
 
-        private void setQuickViewRowsCols(string cols, string rows)
-        {
-            tableLayoutPanelQuick.SuspendLayout();
-
-            // Clear all existing controls
-            tableLayoutPanelQuick.Controls.Clear();
-
-            tableLayoutPanelQuick.ColumnCount = Math.Max(1, int.Parse(cols));
-            tableLayoutPanelQuick.RowCount = Math.Max(1, int.Parse(rows));
-
-            Settings.Instance["dashboardRows"] = tableLayoutPanelQuick.RowCount.ToString();
-            Settings.Instance["dashboardCols"] = tableLayoutPanelQuick.ColumnCount.ToString();
-
-            // Randomizer for colors
-            Random random = new Random();
-
-            // Create controls for each cell
-            int controlNum = 1;
-            for (int row = 0; row < tableLayoutPanelQuick.RowCount; row++)
-            {
-                for (int col = 0; col < tableLayoutPanelQuick.ColumnCount; col++)
-                {
-                    var randomColor = colorsForDefaultQuickView[random.Next(colorsForDefaultQuickView.Length)];
-
-                    var QV = new QuickView()
-                    {
-                        Name = "quickView" + controlNum,
-                        numberColor = randomColor,
-                    };
-                    controlNum++;
-
-                    if (!MainV2.DisplayConfiguration.lockQuickView)
-                        QV.DoubleClick += quickView_DoubleClick;
-                    QV.ContextMenuStrip = contextMenuStripQuickView;
-                    QV.Dock = DockStyle.Fill;
-                    QV.numberColorBackup = QV.numberColor;
-                    QV.number = 0;
-                    QV.IsConnected = HasVehicleData(MainV2.comPort);
-
-                    // Enable drag and drop for rearranging
-                    QV.AllowDrop = true;
-                    QV.MouseDown += QuickView_MouseDown;
-                    QV.MouseMove += QuickView_MouseMove;
-                    QV.DragEnter += QuickView_DragEnter;
-                    QV.DragDrop += QuickView_DragDrop;
-
-                    tableLayoutPanelQuick.Controls.Add(QV, col, row);
-                }
-            }
-            for (int i = 0; i < tableLayoutPanelQuick.ColumnCount; i++)
-            {
-                if (tableLayoutPanelQuick.ColumnStyles.Count <= i)
-                    tableLayoutPanelQuick.ColumnStyles.Add(new ColumnStyle());
-                tableLayoutPanelQuick.ColumnStyles[i].SizeType = SizeType.Percent;
-                tableLayoutPanelQuick.ColumnStyles[i].Width = 100.0f / tableLayoutPanelQuick.ColumnCount;
-            }
-
-            for (int j = 0; j < tableLayoutPanelQuick.RowCount; j++)
-            {
-                if (tableLayoutPanelQuick.RowStyles.Count <= j)
-                    tableLayoutPanelQuick.RowStyles.Add(new RowStyle());
-                tableLayoutPanelQuick.RowStyles[j].SizeType = SizeType.Percent;
-                tableLayoutPanelQuick.RowStyles[j].Height = 100.0f / tableLayoutPanelQuick.RowCount;
-            }
-
-            tableLayoutPanelQuick.Controls.ForEach(a => ((Control) a).Invalidate());
-
-            tableLayoutPanelQuick.ResumeLayout(true);
-        }
-
         bool setupPropertyInfo(ref PropertyInfo input, string name, object source)
         {
             Type test = source.GetType();
@@ -6668,569 +6604,6 @@ namespace MissionPlanner.GCSViews
 
             return false;
         }
-
-        private void setViewCountToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            string cols = "2", rows = "3";
-
-            if (Settings.Instance["dashboardRows"] != null)
-            {
-                rows = Settings.Instance["dashboardRows"];
-                cols = Settings.Instance["dashboardCols"];
-            }
-
-            if (InputBox.Show("Columns", "Enter number of columns to have.", ref cols) == DialogResult.OK)
-            {
-                if (InputBox.Show("Rows", "Enter number of rows to have.", ref rows) == DialogResult.OK)
-                {
-                    if (rows.IsNumber() && cols.IsNumber())
-                        setQuickViewRowsCols(cols, rows);
-
-                    Activate();
-                }
-            }
-        }
-
-        #region QuickView Drag and Drop / Move
-
-        // Form that allows mouse events to pass through (click-through)
-        private class DragPreviewForm : Form
-        {
-            protected override CreateParams CreateParams
-            {
-                get
-                {
-                    const int WS_EX_TRANSPARENT = 0x20;
-                    const int WS_EX_LAYERED = 0x80000;
-                    CreateParams cp = base.CreateParams;
-                    cp.ExStyle |= WS_EX_TRANSPARENT | WS_EX_LAYERED;
-                    return cp;
-                }
-            }
-        }
-
-        private void EnableQuickViewDragDrop()
-        {
-            foreach (Control ctrl in tableLayoutPanelQuick.Controls)
-            {
-                if (ctrl is QuickView qv)
-                {
-                    qv.AllowDrop = true;
-                    qv.MouseDown -= QuickView_MouseDown;
-                    qv.MouseMove -= QuickView_MouseMove;
-                    qv.DragEnter -= QuickView_DragEnter;
-                    qv.DragDrop -= QuickView_DragDrop;
-                    qv.MouseDown += QuickView_MouseDown;
-                    qv.MouseMove += QuickView_MouseMove;
-                    qv.DragEnter += QuickView_DragEnter;
-                    qv.DragDrop += QuickView_DragDrop;
-                }
-            }
-        }
-
-        private void QuickView_MouseDown(object sender, MouseEventArgs e)
-        {
-            if (MainV2.DisplayConfiguration.lockQuickView)
-                return;
-
-            if (e.Button == MouseButtons.Left)
-            {
-                _draggedQuickView = sender as QuickView;
-                _dragStartPoint = e.Location;
-            }
-        }
-
-        private void QuickView_MouseMove(object sender, MouseEventArgs e)
-        {
-            if (MainV2.DisplayConfiguration.lockQuickView)
-                return;
-
-            if (_draggedQuickView != null && e.Button == MouseButtons.Left)
-            {
-                // Check if we've moved far enough to start a drag
-                if (Math.Abs(e.X - _dragStartPoint.X) > 10 || Math.Abs(e.Y - _dragStartPoint.Y) > 10)
-                {
-                    // Create visual preview that follows cursor
-                    CreateDragPreview(_draggedQuickView);
-
-                    _draggedQuickView.DoDragDrop(_draggedQuickView, DragDropEffects.Move);
-
-                    // Clean up preview after drag ends
-                    DisposeDragPreview();
-                    _draggedQuickView = null;
-                }
-            }
-        }
-
-        private void CreateDragPreview(QuickView source)
-        {
-            if (_dragPreviewForm != null)
-                return;
-
-            _dragPreviewForm = new DragPreviewForm
-            {
-                FormBorderStyle = FormBorderStyle.None,
-                ShowInTaskbar = false,
-                TopMost = true,
-                Size = source.Size,
-                Opacity = 0.7,
-                StartPosition = FormStartPosition.Manual,
-                BackColor = source.BackColor
-            };
-
-            // Take a bitmap snapshot of the QuickView
-            using (Bitmap bmp = new Bitmap(source.Width, source.Height))
-            {
-                source.DrawToBitmap(bmp, new Rectangle(0, 0, source.Width, source.Height));
-                _dragPreviewForm.BackgroundImage = new Bitmap(bmp);
-                _dragPreviewForm.BackgroundImageLayout = ImageLayout.Stretch;
-            }
-
-            // Position at cursor
-            var cursorPos = Cursor.Position;
-            _dragPreviewForm.Location = new Point(cursorPos.X - source.Width / 2, cursorPos.Y - source.Height / 2);
-            _dragPreviewForm.Show();
-
-            // Use a timer to update position during drag
-            _dragPreviewTimer = new System.Windows.Forms.Timer();
-            _dragPreviewTimer.Interval = 16; // ~60fps
-            _dragPreviewTimer.Tick += DragPreviewTimer_Tick;
-            _dragPreviewTimer.Start();
-        }
-
-        private void DragPreviewTimer_Tick(object sender, EventArgs e)
-        {
-            if (_dragPreviewForm != null && !_dragPreviewForm.IsDisposed)
-            {
-                var cursorPos = Cursor.Position;
-                _dragPreviewForm.Location = new Point(
-                    cursorPos.X - _dragPreviewForm.Width / 2,
-                    cursorPos.Y - _dragPreviewForm.Height / 2);
-            }
-        }
-
-        private void DisposeDragPreview()
-        {
-            if (_dragPreviewTimer != null)
-            {
-                _dragPreviewTimer.Stop();
-                _dragPreviewTimer.Tick -= DragPreviewTimer_Tick;
-                _dragPreviewTimer.Dispose();
-                _dragPreviewTimer = null;
-            }
-
-            if (_dragPreviewForm != null)
-            {
-                if (_dragPreviewForm.BackgroundImage != null)
-                {
-                    _dragPreviewForm.BackgroundImage.Dispose();
-                    _dragPreviewForm.BackgroundImage = null;
-                }
-                _dragPreviewForm.Close();
-                _dragPreviewForm.Dispose();
-                _dragPreviewForm = null;
-            }
-        }
-
-        private void QuickView_DragEnter(object sender, DragEventArgs e)
-        {
-            if (MainV2.DisplayConfiguration.lockQuickView)
-                return;
-
-            if (e.Data.GetDataPresent(typeof(QuickView)))
-            {
-                e.Effect = DragDropEffects.Move;
-            }
-            else
-            {
-                e.Effect = DragDropEffects.None;
-            }
-        }
-
-        private void QuickView_DragDrop(object sender, DragEventArgs e)
-        {
-            if (MainV2.DisplayConfiguration.lockQuickView)
-                return;
-
-            var targetQV = sender as QuickView;
-            var sourceQV = e.Data.GetData(typeof(QuickView)) as QuickView;
-
-            if (targetQV == null || sourceQV == null || targetQV == sourceQV)
-                return;
-
-            SwapQuickViews(sourceQV, targetQV);
-        }
-
-        private void SwapQuickViews(QuickView source, QuickView target)
-        {
-            // Get positions in the table layout
-            var sourcePos = tableLayoutPanelQuick.GetPositionFromControl(source);
-            var targetPos = tableLayoutPanelQuick.GetPositionFromControl(target);
-
-            // Swap positions in the table
-            tableLayoutPanelQuick.SuspendLayout();
-            tableLayoutPanelQuick.SetCellPosition(source, targetPos);
-            tableLayoutPanelQuick.SetCellPosition(target, sourcePos);
-            tableLayoutPanelQuick.ResumeLayout(true);
-
-            // Save the new arrangement
-            SaveQuickViewArrangement();
-        }
-
-        private void MoveQuickView(QuickView qv, int colDelta, int rowDelta)
-        {
-            if (MainV2.DisplayConfiguration.lockQuickView)
-                return;
-
-            var currentPos = tableLayoutPanelQuick.GetPositionFromControl(qv);
-            int newCol = currentPos.Column + colDelta;
-            int newRow = currentPos.Row + rowDelta;
-
-            // Bounds check
-            if (newCol < 0 || newCol >= tableLayoutPanelQuick.ColumnCount ||
-                newRow < 0 || newRow >= tableLayoutPanelQuick.RowCount)
-                return;
-
-            // Find the control at the target position
-            var targetControl = tableLayoutPanelQuick.GetControlFromPosition(newCol, newRow);
-            if (targetControl is QuickView targetQV)
-            {
-                SwapQuickViews(qv, targetQV);
-            }
-        }
-
-        private void SaveQuickViewArrangement()
-        {
-            // Save layout dimensions
-            Settings.Instance["dashboardRows"] = tableLayoutPanelQuick.RowCount.ToString();
-            Settings.Instance["dashboardCols"] = tableLayoutPanelQuick.ColumnCount.ToString();
-
-            // Clear old dashboard item settings
-            for (int i = 0; i < 30; i++)
-            {
-                Settings.Instance.Remove("dashboardItem" + i);
-            }
-
-            // Save each QuickView as a single setting with all properties
-            // Format: row|col|source|label|color|format|scale|offset|isGauge|gaugeMin|gaugeMax|isColorCoded|redValue|yellowValue|greenValue
-            int itemIndex = 0;
-            foreach (Control ctrl in tableLayoutPanelQuick.Controls)
-            {
-                if (ctrl is QuickView qv)
-                {
-                    var pos = tableLayoutPanelQuick.GetPositionFromControl(qv);
-
-                    // Build the item string with all properties
-                    var parts = new List<string>
-                    {
-                        pos.Row.ToString(),
-                        pos.Column.ToString(),
-                        qv.Tag?.ToString() ?? "",
-                        qv.desc ?? "",
-                        ColorTranslator.ToHtml(qv.numberColor),
-                        qv.numberformat ?? "0.00",
-                        qv.scale.ToString(),
-                        qv.offset.ToString(),
-                        qv.isGauge ? "1" : "0",
-                        qv.gaugeMin.ToString(),
-                        qv.gaugeMax.ToString(),
-                        qv.isColorCoded ? "1" : "0",
-                        qv.colorRedValue.ToString(),
-                        qv.colorYellowValue.ToString(),
-                        qv.colorGreenValue.ToString()
-                    };
-
-                    // Use pipe as delimiter since it's unlikely to appear in values
-                    Settings.Instance["dashboardItem" + itemIndex] = string.Join("|", parts);
-
-                    // Update control name based on position
-                    int posIndex = pos.Row * tableLayoutPanelQuick.ColumnCount + pos.Column + 1;
-                    qv.Name = "quickView" + posIndex;
-
-                    itemIndex++;
-                }
-            }
-        }
-
-        private void moveLeftToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            if (sender is ToolStripMenuItem menuItem && menuItem.Owner is ContextMenuStrip menu)
-            {
-                if (menu.SourceControl is QuickView qv)
-                {
-                    MoveQuickView(qv, -1, 0);
-                }
-            }
-        }
-
-        private void moveRightToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            if (sender is ToolStripMenuItem menuItem && menuItem.Owner is ContextMenuStrip menu)
-            {
-                if (menu.SourceControl is QuickView qv)
-                {
-                    MoveQuickView(qv, 1, 0);
-                }
-            }
-        }
-
-        private void moveUpToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            if (sender is ToolStripMenuItem menuItem && menuItem.Owner is ContextMenuStrip menu)
-            {
-                if (menu.SourceControl is QuickView qv)
-                {
-                    MoveQuickView(qv, 0, -1);
-                }
-            }
-        }
-
-        private void moveDownToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            if (sender is ToolStripMenuItem menuItem && menuItem.Owner is ContextMenuStrip menu)
-            {
-                if (menu.SourceControl is QuickView qv)
-                {
-                    MoveQuickView(qv, 0, 1);
-                }
-            }
-        }
-
-        private void contextMenuStripQuickView_Opening(object sender, System.ComponentModel.CancelEventArgs e)
-        {
-            if (sender is ContextMenuStrip menu && menu.SourceControl is QuickView qv)
-            {
-                var pos = tableLayoutPanelQuick.GetPositionFromControl(qv);
-
-                // Enable/disable move options based on position
-                moveLeftToolStripMenuItem.Enabled = pos.Column > 0;
-                moveRightToolStripMenuItem.Enabled = pos.Column < tableLayoutPanelQuick.ColumnCount - 1;
-                moveUpToolStripMenuItem.Enabled = pos.Row > 0;
-                moveDownToolStripMenuItem.Enabled = pos.Row < tableLayoutPanelQuick.RowCount - 1;
-            }
-        }
-
-        private void editQuickViewToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            if (sender is ToolStripMenuItem menuItem && menuItem.Owner is ContextMenuStrip menu)
-            {
-                if (menu.SourceControl is QuickView qv)
-                {
-                    if (MainV2.DisplayConfiguration.lockQuickView)
-                        return;
-
-                    new QuickViewOptions(qv).ShowDialog();
-                    Activate(); // Update new settings
-                }
-            }
-        }
-
-        private void resetQuickViewToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            if (sender is ToolStripMenuItem menuItem && menuItem.Owner is ContextMenuStrip menu)
-            {
-                if (menu.SourceControl is QuickView qv)
-                {
-                    if (MainV2.DisplayConfiguration.lockQuickView)
-                        return;
-
-                    var pos = tableLayoutPanelQuick.GetPositionFromControl(qv);
-                    ResetQuickViewToDefault(qv, pos.Row, pos.Column);
-                }
-            }
-        }
-
-        private void resetAllQuickViewToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            if (MainV2.DisplayConfiguration.lockQuickView)
-                return;
-
-            // Load defaults from CSV and apply to all QuickViews
-            var defaults = LoadQuickViewDefaultsFromCSV();
-            if (defaults == null)
-                return;
-
-            tableLayoutPanelQuick.SuspendLayout();
-
-            try
-            {
-                // Reset rows and columns to defaults
-                int defaultRows = defaults.GetLength(0);
-                int defaultCols = defaults.GetLength(1);
-
-                // Rebuild the grid with default dimensions
-                setQuickViewRowsCols(defaultCols.ToString(), defaultRows.ToString());
-
-                // Apply defaults to each QuickView
-                foreach (Control ctrl in tableLayoutPanelQuick.Controls)
-                {
-                    if (ctrl is QuickView qv)
-                    {
-                        var pos = tableLayoutPanelQuick.GetPositionFromControl(qv);
-                        if (pos.Row < defaultRows && pos.Column < defaultCols)
-                        {
-                            var cellDefault = defaults[pos.Row, pos.Column];
-                            if (cellDefault != null)
-                            {
-                                ApplyQuickViewDefault(qv, cellDefault);
-                            }
-                        }
-                    }
-                }
-
-                // Save in new dashboard format
-                SaveQuickViewArrangement();
-            }
-            finally
-            {
-                tableLayoutPanelQuick.ResumeLayout(true);
-            }
-        }
-
-        private void ResetQuickViewToDefault(QuickView qv, int row, int col)
-        {
-            var parentTable = qv.Parent as TableLayoutPanel;
-            parentTable?.SuspendLayout();
-            qv.SuspendLayout();
-
-            try
-            {
-                var defaults = LoadQuickViewDefaultsFromCSV();
-                if (defaults == null || row >= defaults.GetLength(0) || col >= defaults.GetLength(1))
-                {
-                    // Fallback to battery_voltage if no default exists
-                    qv.Tag = "battery_voltage";
-                    qv.desc = MainV2.comPort.MAV.cs.GetNameandUnit("battery_voltage");
-                    qv.numberformat = "0.00";
-                    qv.numberColor = Color.White;
-                    qv.scale = 1;
-                    qv.offset = 0;
-                    qv.isGauge = false;
-                    BindQuickView(qv);
-                    SaveQuickViewArrangement();
-                    return;
-                }
-
-                var cellDefault = defaults[row, col];
-                if (cellDefault != null)
-                {
-                    ApplyQuickViewDefault(qv, cellDefault);
-                    SaveQuickViewArrangement();
-                }
-            }
-            finally
-            {
-                qv.ResumeLayout(true);
-                parentTable?.ResumeLayout(true);
-            }
-        }
-
-        private Random _quickViewRandomColor = new Random();
-
-        private void ApplyQuickViewDefault(QuickView qv, QuickViewDefault def)
-        {
-            qv.Tag = def.Field;
-            qv.desc = !string.IsNullOrWhiteSpace(def.Label) ? def.Label : MainV2.comPort.MAV.cs.GetNameandUnit(def.Field);
-            qv.numberformat = !string.IsNullOrWhiteSpace(def.Format) ? def.Format : "0.00";
-            if (def.Color != null)
-            {
-                qv.numberColor = def.Color.Value;
-            }
-            qv.scale = def.Scale;
-            qv.offset = 0;
-            qv.isGauge = false;
-
-            BindQuickView(qv);
-        }
-
-        private class QuickViewDefault
-        {
-            public string Field { get; set; }
-            public Color? Color { get; set; }
-            public string Label { get; set; }
-            public double Scale { get; set; } = 1;
-            public string Format { get; set; } = "0.00";
-        }
-
-        private QuickViewDefault[,] LoadQuickViewDefaultsFromCSV()
-        {
-            try
-            {
-                var assembly = System.Reflection.Assembly.GetExecutingAssembly();
-                using (var stream = assembly.GetManifestResourceStream("MissionPlanner.Resources.DefaultQuickViewSettings.csv"))
-                {
-                    if (stream == null)
-                    {
-                        log.Warn("DefaultQuickViewSettings.csv not found in embedded resources");
-                        return null;
-                    }
-
-                    using (var reader = new System.IO.StreamReader(stream))
-                    {
-                        var csvData = new List<string[]>();
-                        int maxCols = 0;
-
-                        while (!reader.EndOfStream)
-                        {
-                            var line = reader.ReadLine();
-                            if (string.IsNullOrWhiteSpace(line) || line.TrimStart().StartsWith("#"))
-                                continue;
-
-                            var cells = line.Split(',');
-                            maxCols = Math.Max(maxCols, cells.Length);
-                            csvData.Add(cells);
-                        }
-
-                        var defaults = new QuickViewDefault[csvData.Count, maxCols];
-                        for (int row = 0; row < csvData.Count; row++)
-                        {
-                            var cells = csvData[row];
-                            for (int col = 0; col < cells.Length; col++)
-                            {
-                                var cell = cells[col].Trim();
-                                if (string.IsNullOrEmpty(cell))
-                                    continue;
-
-                                var parts = cell.Split('|');
-                                var def = new QuickViewDefault
-                                {
-                                    Field = parts[0].Trim()
-                                };
-
-                                if (parts.Length > 1 && !string.IsNullOrWhiteSpace(parts[1]))
-                                {
-                                    try
-                                    {
-                                        def.Color = ColorTranslator.FromHtml(parts[1].Trim());
-                                    }
-                                    catch { }
-                                }
-
-                                if (parts.Length > 2 && !string.IsNullOrWhiteSpace(parts[2]))
-                                    def.Label = parts[2].Trim();
-
-                                if (parts.Length > 3 && double.TryParse(parts[3].Trim(), out double scale))
-                                    def.Scale = scale;
-
-                                if (parts.Length > 4 && !string.IsNullOrWhiteSpace(parts[4]))
-                                    def.Format = parts[4].Trim();
-
-                                defaults[row, col] = def;
-                            }
-                        }
-
-                        return defaults;
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                log.Error("Error loading QuickView defaults from CSV", ex);
-                return null;
-            }
-        }
-
-        #endregion
 
         private void SwapHud1AndMap()
         {
@@ -7288,6 +6661,8 @@ namespace MissionPlanner.GCSViews
                 // HUD moving back to left - remove min size constraints
                 SubMainLeft.Panel1MinSize = 0;
                 SubMainLeft.Panel2MinSize = 0;
+                // and the tabs under it their share
+                KeepHudTabsRoom();
             }
         }
 
@@ -7410,7 +6785,7 @@ namespace MissionPlanner.GCSViews
             if (was == null)
             {
                 was = new HashSet<TabPage>();
-                foreach (var page in new[] {tabStatus, tabSwarm, tabPagemessages, tabParams, tabLiveData, tab3DMap})
+                foreach (var page in new[] {tabStatus, tabPagemessages, tabParams, tabLiveData, tab3DMap})
                 {
                     if (!showing.Contains(page))
                         TabHidden(page);
@@ -7431,10 +6806,11 @@ namespace MissionPlanner.GCSViews
                 _statusControl.Start();
                 _statusControl.ApplyTheme();
             }
-            // the aircraft list only updates while it is showing
-            else if (tab == tabSwarm)
+            else if (tab == tabActions)
             {
-                _swarmControl.Activate();
+                flightDataActions1.Activate();
+                ShowLoiterRadius();
+                ReadLoiterRadius();
             }
             else if (tab == tabPagemessages)
             {
@@ -7494,8 +6870,8 @@ namespace MissionPlanner.GCSViews
         {
             if (tab == tabStatus)
                 _statusControl.Stop();
-            else if (tab == tabSwarm)
-                _swarmControl.Deactivate();
+            else if (tab == tabActions)
+                flightDataActions1.Deactivate();
             else if (tab == tabPagemessages)
                 Messagetabtimer.Stop();
             else if (tab == tabParams)
@@ -7574,14 +6950,6 @@ namespace MissionPlanner.GCSViews
 
             Galt.Location = new Point(Gspeed.Right, 0);
             Gheading.Location = new Point(Galt.Right, 0);
-        }
-
-        private void tabQuick_Resize(object sender, EventArgs e)
-        {
-            // Constrain dashboard to tab size - prevent it from ever going wider
-            tableLayoutPanelQuick.MaximumSize = new Size(tabQuick.ClientSize.Width, tabQuick.ClientSize.Height);
-            tableLayoutPanelQuick.Size = tabQuick.ClientSize;
-            tableLayoutPanelQuick.AutoScroll = false;
         }
 
         void tabStatus_Resize(object sender, EventArgs e)
@@ -7760,11 +7128,12 @@ namespace MissionPlanner.GCSViews
         {
             try
             {
+                // home as it is now, for the vehicle shown now
+                ShowAltAmsl();
+                hud1.waypointradius = WaypointRadius();
+
                 if (this.Visible && !this.IsDisposed)
                 {
-                    // Update QuickView connection state
-                    UpdateQuickViewConnectionState();
-
                     //Console.Write("bindingSource1 ");
                     MainV2.comPort.MAV.cs.UpdateCurrentSettings(bindingSource1.UpdateDataSource(MainV2.comPort.MAV.cs));
                     //Console.Write("bindingSourceHud ");
@@ -7773,12 +7142,6 @@ namespace MissionPlanner.GCSViews
                     //Console.WriteLine("DONE ");
 
                     // the tabs showing, under the HUD and under the map (Status updates itself)
-                    if (IsShowing(tabQuick))
-                    {
-                        MainV2.comPort.MAV.cs.UpdateCurrentSettings(
-                            bindingSourceQuickTab.UpdateDataSource(MainV2.comPort.MAV.cs));
-                    }
-
                     if (IsShowing(tabGauges) || IsShowing(tabPagePreFlight))
                     {
                         MainV2.comPort.MAV.cs.UpdateCurrentSettings(
@@ -7791,9 +7154,8 @@ namespace MissionPlanner.GCSViews
                     MainV2.comPort.MAV.cs.UpdateCurrentSettings(
                         bindingSourceHud.UpdateDataSource(MainV2.comPort.MAV.cs));
                 }
-                //if the tab is undocked we have to update it
-                if (_undockedQuickForm != null && !_undockedQuickForm.IsDisposed)
-                    MainV2.comPort.MAV.cs.UpdateCurrentSettings(bindingSourceQuickTab.UpdateDataSource(MainV2.comPort.MAV.cs));
+                // the dashboard, where it shows: its tab, or its window
+                UpdateDashboard();
 
                 lastscreenupdate = DateTime.UtcNow;
             }
@@ -8068,7 +7430,7 @@ namespace MissionPlanner.GCSViews
         private void flyToCoordsToolStripMenuItem_Click(object sender, EventArgs e)
         {
             var location = "";
-            InputBox.Show("Enter Fly To Coords", "Please enter the coords 'lat;long;alt' or 'lat;long'", ref location);
+            InputBox.Show("Go to coords", "Please enter the coords 'lat;long;alt' or 'lat;long'", ref location);
 
             byte frame = (byte)MAVLink.MAV_FRAME.GLOBAL_RELATIVE_ALT;
             if (!MainV2.comPort.MAV.GuidedMode.Equals(new MAVLink.mavlink_mission_item_int_t()))
@@ -8131,35 +7493,6 @@ namespace MissionPlanner.GCSViews
                 {
                     CustomMessageBox.Show(Strings.CommandFailed + ex.Message, Strings.ERROR);
                 }
-            }
-            else
-            {
-                CustomMessageBox.Show(Strings.InvalidField, Strings.ERROR);
-            }
-        }
-
-        private void poiatcoordsToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            var location = "";
-            InputBox.Show("Enter POI Coords", "Please enter the coords 'lat;long;alt' or 'lat;long'", ref location);
-
-            var split = location.Split(';');
-
-            if (split.Length == 3)
-            {
-                var lat = float.Parse(split[0], CultureInfo.InvariantCulture);
-                var lng = float.Parse(split[1], CultureInfo.InvariantCulture);
-                var alt = float.Parse(split[2], CultureInfo.InvariantCulture);
-
-                POI.POIAdd(new PointLatLngAlt(lat, lng, alt));
-            }
-            else if (split.Length == 2)
-            {
-                var lat = float.Parse(split[0], CultureInfo.InvariantCulture);
-                var lng = float.Parse(split[1], CultureInfo.InvariantCulture);
-                var alt = srtm.getAltitude(MouseDownStart.Lat, MouseDownStart.Lng).alt / CurrentState.multiplieralt;
-
-                POI.POIAdd(new PointLatLngAlt(lat, lng, alt));
             }
             else
             {
@@ -8233,93 +7566,6 @@ namespace MissionPlanner.GCSViews
             hud1.batterycellcount = iCellCount;
         }
         private bool tuningwasrightclick;
-
-        private Form _undockedQuickForm = null;
-
-        private void undockDockToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            // If already undocked, just bring the existing window to front
-            if (_undockedQuickForm != null && !_undockedQuickForm.IsDisposed)
-            {
-                _undockedQuickForm.BringToFront();
-                return;
-            }
-
-            Form dropout = new Form();
-            dropout.FormBorderStyle = FormBorderStyle.Sizable;
-            dropout.ShowInTaskbar = false;
-            dropout.TopMost = true;
-            dropout.Size = new Size(300, 450);
-            dropout.Text = "Dashboard";
-            dropout.BackColor = ThemeManager.BGColor;
-            dropout.Icon = this.ParentForm?.Icon;
-
-            // Create a TableLayoutPanel to hold copies of QuickViews
-            var tableLayout = new TableLayoutPanel();
-            tableLayout.Dock = DockStyle.Fill;
-            tableLayout.BackColor = ThemeManager.BGColor;
-            tableLayout.ColumnCount = tableLayoutPanelQuick.ColumnCount;
-            tableLayout.RowCount = tableLayoutPanelQuick.RowCount;
-
-            // Copy column and row styles
-            tableLayout.ColumnStyles.Clear();
-            foreach (ColumnStyle cs in tableLayoutPanelQuick.ColumnStyles)
-                tableLayout.ColumnStyles.Add(new ColumnStyle(cs.SizeType, cs.Width));
-
-            tableLayout.RowStyles.Clear();
-            foreach (RowStyle rs in tableLayoutPanelQuick.RowStyles)
-                tableLayout.RowStyles.Add(new RowStyle(rs.SizeType, rs.Height));
-
-            // Create QuickView copies that share the same data binding
-            foreach (Control ctrl in tableLayoutPanelQuick.Controls)
-            {
-                if (ctrl is QuickView originalQV)
-                {
-                    var pos = tableLayoutPanelQuick.GetPositionFromControl(originalQV);
-
-                    var copyQV = new QuickView();
-                    copyQV.Name = originalQV.Name + "_copy";
-                    copyQV.desc = originalQV.desc;
-                    copyQV.numberformat = originalQV.numberformat;
-                    copyQV.numberColor = originalQV.numberColor;
-                    copyQV.numberColorBackup = originalQV.numberColorBackup;
-                    copyQV.scale = originalQV.scale;
-                    copyQV.offset = originalQV.offset;
-                    copyQV.isGauge = originalQV.isGauge;
-                    copyQV.gaugeMin = originalQV.gaugeMin;
-                    copyQV.gaugeMax = originalQV.gaugeMax;
-                    copyQV.IsConnected = HasVehicleData(MainV2.comPort);
-                    copyQV.Dock = DockStyle.Fill;
-                    copyQV.Tag = originalQV.Tag;
-
-                    // Bind to the same data source
-                    if (originalQV.Tag != null)
-                    {
-                        try
-                        {
-                            var b = new Binding("number", bindingSourceQuickTab, (string)originalQV.Tag, true);
-                            copyQV.DataBindings.Add(b);
-                        }
-                        catch { }
-                    }
-
-                    tableLayout.Controls.Add(copyQV, pos.Column, pos.Row);
-                }
-            }
-
-            dropout.Controls.Add(tableLayout);
-            dropout.FormClosed += dropoutQuick_FormClosed;
-            dropout.RestoreStartupLocation();
-            dropout.Show();
-
-            _undockedQuickForm = dropout;
-        }
-
-        void dropoutQuick_FormClosed(object sender, FormClosedEventArgs e)
-        {
-            (sender as Form).SaveStartupLocation();
-            _undockedQuickForm = null;
-        }
 
         private void IDENT_btn_Click(object sender, EventArgs e)
         {
@@ -8833,72 +8079,10 @@ namespace MissionPlanner.GCSViews
             form.Show(this);
         }
 
-        private void BindQuickView(QuickView qv)
-        {
-            qv.DataBindings.Clear();
-
-            var fieldName = qv.Tag as string;
-            var property = typeof(CurrentState).GetProperty(fieldName ?? string.Empty);
-            if (property == null)
-            {
-                // Fallback to a safe field if the property doesn't exist
-                fieldName = "battery_voltage";
-                qv.Tag = fieldName;
-                qv.desc = MainV2.comPort.MAV.cs.GetNameandUnit(fieldName);
-            }
-
-            try
-            {
-                var b = new Binding("number", bindingSourceQuickTab, fieldName, true);
-                b.Format += new ConvertEventHandler(BindingTypeToNumber);
-                b.Parse += new ConvertEventHandler(NumberToBindingType);
-                qv.DataBindings.Add(b);
-            }
-            catch (Exception ex)
-            {
-                log.Debug(ex);
-            }
-        }
-
         // whether a port has a vehicle's data coming: an open link, or a telemetry log playing
         private static bool HasVehicleData(MAVLinkInterface port)
         {
             return port != null && (port.BaseStream?.IsOpen == true || port.logreadmode);
-        }
-
-        // the dashboard's values dimmed while no vehicle's data comes, a log playing counting as data
-        private void UpdateQuickViewConnectionState()
-        {
-            bool isConnected = HasVehicleData(MainV2.comPort);
-
-            foreach (Control ctrl in tableLayoutPanelQuick.Controls)
-            {
-                if (ctrl is QuickView qv)
-                {
-                    qv.IsConnected = isConnected;
-                }
-            }
-
-            // Also update undocked QuickView form if it exists
-            if (_undockedQuickForm != null && !_undockedQuickForm.IsDisposed)
-            {
-                foreach (Control ctrl in _undockedQuickForm.Controls)
-                {
-                    UpdateQuickViewConnectionStateRecursive(ctrl, isConnected);
-                }
-            }
-        }
-
-        private void UpdateQuickViewConnectionStateRecursive(Control parent, bool isConnected)
-        {
-            if (parent is QuickView qv)
-            {
-                qv.IsConnected = isConnected;
-            }
-            foreach (Control ctrl in parent.Controls)
-            {
-                UpdateQuickViewConnectionStateRecursive(ctrl, isConnected);
-            }
         }
 
         public void RegisterCustomAction(string action, Action<string> handler, string after=null, string before=null)

@@ -49,6 +49,11 @@ namespace MissionPlanner.GCSViews.ConfigurationView
         // Static to match rowlist's lifetime — cleared when rowlist is rebuilt.
         private static readonly HashSet<string> _metadataLoaded = new HashSet<string>(StringComparer.Ordinal);
 
+        // how many rows get their metadata at a time, how many show it, and whether a search was made before all of them did
+        private const int MetadataBatch = 120;
+        private int _metadataShown;
+        private bool _searchedEarly;
+
         // Debounce: collapses rapid scroll/sort/filter into one load pass.
         private readonly System.Timers.Timer _metadataLoadTimer =
             new System.Timers.Timer { Interval = 50, AutoReset = false };
@@ -62,25 +67,21 @@ namespace MissionPlanner.GCSViews.ConfigurationView
         // set while Load puts the out-of-range values it was told to load in the table, so the cell doesn't ask
         private bool _acceptOutOfRange;
 
+        // set while the rows are put in the table, where one after another is the current one
+        private bool _filling;
+
         public ConfigRawParams()
         {
             InitializeComponent();
             SplitterBar.Apply(splitContainer1);
             _metadataLoadTimer.Elapsed += MetadataLoadTimerOnElapsed;
-            Params.Sorted += (s, e) => ScheduleVisibleMetadataLoad();
-
-            // Reset (to defaults) is the one destructive button: apart from the others at the toolbar's right edge, and
-            // plain (Activate styles it). The toolbar keeps room for it, so its buttons wrap before they reach it.
-            var toolbar = tableLayoutPanel1;
-            var reset = BUT_reset_params;
-            toolbar.Controls.Remove(reset);
-            toolbar.Parent.Controls.Add(reset);
-            reset.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            reset.Location = new Point(toolbar.Right - toolbar.Padding.Right - reset.Margin.Right - reset.Width,
-                toolbar.Top + toolbar.Padding.Top + reset.Margin.Top);
-            toolbar.Padding = new Padding(toolbar.Padding.Left, toolbar.Padding.Top,
-                toolbar.Padding.Right + reset.Margin.Horizontal + reset.Width, toolbar.Padding.Bottom);
-            reset.BringToFront();
+            Params.Sorted += (s, e) =>
+            {
+                ScheduleVisibleMetadataLoad();
+                // the current row is somewhere else
+                optionsControlUpateBounds();
+            };
+            InitLayout();
 
             Disposed += (s, e) =>
             {
@@ -143,7 +144,8 @@ namespace MissionPlanner.GCSViews.ConfigurationView
 
             // Apply theming to ensure controls are themed when dynamically added
             ThemeManager.ApplyThemeTo(this);
-            ThemeManager.ApplyPlainButtonTheme(BUT_reset_params);
+            txt_search.ApplyTheme();
+            txt_search.PlaceholderColor = Look.Blend(Look.Surface, Look.Ink, 0.45);
 
             Params.Enabled = false;
 
@@ -155,11 +157,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
                 // Don't need to size a column that can't be resized
                 if (col.Resizable == DataGridViewTriState.False) continue;
 
-                if (!String.IsNullOrEmpty(Settings.Instance["rawparam_" + col.Name + "_width"]))
-                {
-                    col.Width = (int)Math.Max(5, Settings.Instance.GetInt32("rawparam_" + col.Name + "_width"));
-                    log.InfoFormat("{0} to {1}", col.Name, col.Width);
-                }
+                col.Width = WidthLeft(col) ?? col.Width;
             }
             splitContainer1.SplitterDistance = Settings.Instance.GetInt32("rawparam_splitterdistance", 180);
             // Use InitialTreeCollapsed if set, otherwise use saved setting (default false)
@@ -174,7 +172,8 @@ namespace MissionPlanner.GCSViews.ConfigurationView
 
             // Reset search box and filter when activating
             txt_search.Text = "";
-            Params.Focus();
+            // once it shows: a page is built out of sight (BackstageView), where nothing takes the focus
+            BeginInvoke((Action) (() => Params.Focus()));
         }
 
         public void Deactivate()
@@ -187,7 +186,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
                 // Don't need to save the width of a column that can't be resized
                 if (col.Resizable == DataGridViewTriState.False) continue;
 
-                Settings.Instance["rawparam_" + col.Name + "_width"] = col.Width.ToString("0", CultureInfo.InvariantCulture);
+                SaveWidth(col);
             }
 
             Settings.Instance["rawparam_splitterdistance"] = splitContainer1.SplitterDistance.ToString();
@@ -463,6 +462,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
                 catch
                 {
                     failed.Add(value);
+                    MarkFailed(value);
                 }
             }
 
@@ -759,7 +759,23 @@ namespace MissionPlanner.GCSViews.ConfigurationView
             }
 
 
+            if (!_fromOptions)
+                FollowValue(e);
+            // not out of a number being stepped, nor away from what is pressed once one is typed
+            else if (optionsControl?.Controls[0] is NumericUpDown)
+                return;
+
             Params.Focus();
+        }
+
+        // one the vehicle didn't take, which stays changed, to be written again
+        private void MarkFailed(string name)
+        {
+            foreach (DataGridViewRow row in Params.Rows)
+            {
+                if (row.Cells[Command.Index].Value?.ToString() == name)
+                    row.Cells[Value.Index].Style.BackColor = Color.Red;
+            }
         }
 
         private static string AddNewLinesForTooltip(string text)
@@ -793,6 +809,9 @@ namespace MissionPlanner.GCSViews.ConfigurationView
         internal void processToScreen()
         {
             toolTip1.RemoveAll();
+            var current = Params.CurrentRow?.Cells[Command.Index].Value as string;
+            // what changes a value goes with its row, made again once the rows are in
+            RemoveOptions();
             Params.Rows.Clear();
             log.Info("processToScreen");
 
@@ -809,6 +828,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
 
                 rowlist.Clear();
                 _metadataLoaded.Clear();
+                _metadataShown = 0;
 
                 bool has_defaults = false;
                 var fav_params = Settings.Instance.GetList("fav_params");
@@ -858,21 +878,39 @@ namespace MissionPlanner.GCSViews.ConfigurationView
             log.Info("about to add all");
 
             // Set up autocomplete for search box with parameter names
-            txt_search.SetAutoCompleteSource(list);
+            if (startup)
+                txt_search.SetAutoCompleteSource(list);
 
             Params.SuspendLayout();
             Params.Visible = false;
 
-            Params.Rows.AddRange(rowlist.ToArray());
+            _filling = true;
+            try
+            {
+                Params.Rows.AddRange(rowlist.ToArray());
 
-            log.Info("about to sort");
+                log.Info("about to sort");
 
-            Params.SortCompare += OnParamsOnSortCompare;
+                Params.SortCompare -= OnParamsOnSortCompare;
+                Params.SortCompare += OnParamsOnSortCompare;
 
-            Params.Sort(Params.Columns[Command.Index], ListSortDirection.Ascending);
+                Params.Sort(Params.Columns[Command.Index], ListSortDirection.Ascending);
+
+                // on the parameter it was on, or the first
+                var row = Params.Rows.Cast<DataGridViewRow>()
+                    .FirstOrDefault(a => current == null || a.Cells[Command.Index].Value as string == current);
+                if (row != null)
+                    Params.CurrentCell = row.Cells[Command.Index];
+            }
+            finally
+            {
+                _filling = false;
+            }
 
             Params.Visible = true;
             Params.ResumeLayout();
+            // the row it is on was entered while they were put in, which showed nothing
+            ShowCurrentOptions();
 
             if (splitContainer1.Panel1Collapsed == false)
             {
@@ -938,7 +976,27 @@ namespace MissionPlanner.GCSViews.ConfigurationView
                 rowsToLoad.Add(new KeyValuePair<DataGridViewRow, string>(row, name));
             }
 
-            if (rowsToLoad.Count == 0) return;
+            // once those are in, the rest a few at a time: the search looks in the descriptions of those out of sight too
+            if (rowsToLoad.Count == 0)
+            {
+                for (int i = 0; i < total && rowsToLoad.Count < MetadataBatch; i++)
+                {
+                    var name = Params.Rows[i].Cells[Command.Index].Value?.ToString();
+                    if (!string.IsNullOrEmpty(name) && _metadataLoaded.Add(name))
+                        rowsToLoad.Add(new KeyValuePair<DataGridViewRow, string>(Params.Rows[i], name));
+                }
+            }
+
+            if (rowsToLoad.Count == 0)
+            {
+                if (_searchedEarly && _metadataShown >= total)
+                {
+                    _searchedEarly = false;
+                    FilterTimerOnElapsed(null, null);
+                }
+
+                return;
+            }
 
             Task.Run(() => LoadMetadataAndUpdateCells(rowsToLoad, firmware));
         }
@@ -963,9 +1021,16 @@ namespace MissionPlanner.GCSViews.ConfigurationView
                         ParameterMetaDataConstants.Values, firmware);
                     var units = ParameterMetaDataRepository.GetParameterMetaData(name,
                         ParameterMetaDataConstants.Units, firmware);
+                    var bits = ParameterMetaDataRepository.GetParameterMetaData(name,
+                        ParameterMetaDataConstants.Bitmask, firmware);
+                    var choices = ParamChoices.Parse(bits, true) ?? ParamChoices.Parse(options, false);
+                    // listed as options are
+                    if (options.Length == 0)
+                        options = bits.Replace(", ", ",");
 
                     var capturedRow = row;
                     var capturedDesc = desc;
+                    var tip = AddNewLinesForTooltip(desc);
                     var capturedRange = range;
                     var capturedOptions = options;
                     var capturedUnits = units;
@@ -974,14 +1039,16 @@ namespace MissionPlanner.GCSViews.ConfigurationView
                         try
                         {
                             if (capturedRow.Index < 0) return;
-                            var tip = AddNewLinesForTooltip(capturedDesc);
                             capturedRow.Cells[Command.Index].ToolTipText = tip;
                             capturedRow.Cells[Value.Index].ToolTipText = tip;
                             capturedRow.Cells[Units.Index].Value = capturedUnits;
                             capturedRow.Cells[Options.Index].Value =
                                 (capturedRange + "\n" + capturedOptions.Replace(",", "\n")).Trim();
+                            // as they are drawn, a bit by what it adds
                             if (capturedOptions.Length > 0)
-                                capturedRow.Cells[Options.Index].ToolTipText = capturedOptions.Replace(',', '\n');
+                                capturedRow.Cells[Options.Index].ToolTipText =
+                                    choices?.Listed.Replace(", ", "\n") ?? capturedOptions.Replace(',', '\n');
+                            capturedRow.Cells[Options.Index].Tag = choices;
                             capturedRow.Cells[Desc.Index].Value = capturedDesc;
                             capturedRow.Cells[Desc.Index].ToolTipText = tip;
                         }
@@ -994,8 +1061,6 @@ namespace MissionPlanner.GCSViews.ConfigurationView
                 }
             }
 
-            if (updates.Count == 0) return;
-
             try
             {
                 if (Params.IsHandleCreated && !Params.IsDisposed)
@@ -1003,6 +1068,11 @@ namespace MissionPlanner.GCSViews.ConfigurationView
                     Params.BeginInvoke((Action)(() =>
                     {
                         foreach (var u in updates) u();
+                        // on to those left, unless it is for rows that were replaced meanwhile
+                        if (rowsToLoad[0].Key.Index < 0)
+                            return;
+                        _metadataShown += rowsToLoad.Count;
+                        ScheduleVisibleMetadataLoad();
                     }));
                 }
             }
@@ -1011,23 +1081,23 @@ namespace MissionPlanner.GCSViews.ConfigurationView
 
         private void BuildTree()
         {
+            // Get command names from the gridview
+            BuildTree(treeView1, Params.Rows.Cast<DataGridViewRow>().Select(a => a.Cells[Command.Index].Value.ToString()));
+        }
+
+        /// <summary>Fills a tree with parameters in groups, by what their names start with.</summary>
+        internal static void BuildTree(TreeView treeView1, IEnumerable<string> names)
+        {
             treeView1.Nodes.Clear();
-            var currentNode = treeView1.Nodes.Add("All");
+            // put in the tree once it is whole, which is quicker
+            var all = new TreeNode("All");
+            var currentNode = all;
             string currentPrefix = "";
 
-            // Get command names from the gridview
-            List<string> commands = new List<string>();
-            foreach (DataGridViewRow row in Params.Rows)
-            {
-                string command = row.Cells[Command.Index].Value.ToString();
-                if (!commands.Contains(command))
-                {
-                    commands.Add(command);
-                }
-            }
+            List<string> commands = names.Distinct().ToList();
 
             // Sort them again (because of the favorites, they may be out of order)
-            commands.Sort(naturalsorter);
+            commands.Sort(new NaturalStringComparer());
 
             for (int i = 0; i < commands.Count; i++)
             {
@@ -1060,7 +1130,8 @@ namespace MissionPlanner.GCSViews.ConfigurationView
                 }
                 currentNode.Nodes.Add(param);
             }
-            treeView1.TopNode.Expand();
+            all.Expand();
+            treeView1.Nodes.Add(all);
         }
 
 
@@ -1184,7 +1255,9 @@ namespace MissionPlanner.GCSViews.ConfigurationView
         void filterList(string searchfor)
         {
             DateTime start = DateTime.Now;
+            var focused = Params.ContainsFocus;
             Params.Visible = false;
+            _searchedEarly = searchfor.Length >= 2 && _metadataShown < Params.RowCount;
             if (searchfor.Length >= 2 || searchfor.Length == 0)
             {
                 Regex filter = new Regex(searchfor.Replace("*", ".*").Replace("..*", ".*"), RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.Singleline);
@@ -1234,6 +1307,14 @@ namespace MissionPlanner.GCSViews.ConfigurationView
             }
 
             Params.Visible = true;
+            if (focused)
+                Params.Focus();
+
+            // what is found from its start, and among all of them the current one
+            var current = searchfor.Length == 0 && Params.CurrentRow?.Visible == true ? Params.CurrentRow.Index : -1;
+            var first = Math.Max(current, Params.Rows.GetFirstRow(DataGridViewElementStates.Visible));
+            if (first >= 0 && Params.DisplayedRowCount(false) > 0 && (current < 0 || !Params.Rows[current].Displayed))
+                Params.FirstDisplayedScrollingRowIndex = first;
 
             log.InfoFormat("Filter: {0}ms", (DateTime.Now - start).TotalMilliseconds);
         }
@@ -1387,6 +1468,10 @@ namespace MissionPlanner.GCSViews.ConfigurationView
 
         private void treeView1_AfterSelect(object sender, TreeViewEventArgs e)
         {
+            // the first one, which the tree picks itself as it is given the keyboard
+            if (e.Action == TreeViewAction.Unknown)
+                return;
+
             string txt = treeView1.SelectedNode.Text + "_";
             if (txt == "All_") txt = "";
             filterPrefix = txt;
@@ -1426,36 +1511,29 @@ namespace MissionPlanner.GCSViews.ConfigurationView
         }
 
         Control optionsControl;
+        // the row it is for, which is the current one: where another is current, it is made again for that one
+        private DataGridViewRow _optionsRow;
         // Create and place the relevant control in the options column when a row is entered
         private void Params_RowEnter(object sender, DataGridViewCellEventArgs e)
         {
-            if (e.RowIndex < 0)
+            if (e.RowIndex < 0 || _filling)
                 return;
 
-            if (optionsControl != null)
-            {
-                try
-                {
-                    Params.Controls.Remove(optionsControl);
-                    optionsControl.Dispose();
-                } catch { }
-                optionsControl = null;
-            }
+            RemoveOptions();
 
-            string param_name = Params[Command.Index, e.RowIndex].Value.ToString();
+            // the row itself, wherever sorting puts it
+            var row = Params.Rows[e.RowIndex];
+            string param_name = row.Cells[Command.Index].Value.ToString();
             string vehicle = MainV2.comPort.MAV.cs.firmware.ToString();
-            var options = ParameterMetaDataRepository.GetParameterOptionsInt(param_name, vehicle);
-            var bitmask = ParameterMetaDataRepository.GetParameterBitMaskInt(param_name, vehicle);
-            // If this is a bitmask, create a button to open the bitmask editor
-            // (this is better than trying to cram the bitmask checkboxes into the small cell)
-            if (bitmask.Count > 0)
+            // the bits or options as documented, 0.5 as well as 2 (the Int lists leave out what isn't a whole number)
+            var choices = ParamChoices.Of(param_name, vehicle);
+            Func<string> text = () => row.Cells[Value.Index].Value?.ToString();
+            // If this is a bitmask, a list of its bits to tick
+            if (choices != null && choices.AreBits)
             {
-                optionsControl = new MyButton() { Text = "Set Bitmask" };
-                optionsControl.Click += (s, a) =>
+                Func<double> number = () => ParamChoices.Number(text());
+                ShowOptions(new BitsBox(choices, number, bit =>
                 {
-                    var mcb = new MavlinkCheckBoxBitMask();
-                    var list = new MAVLink.MAVLinkParamList();
-
                     // Try and get type so the correct bitmask to value convertion is done
                     var type = MAVLink.MAV_PARAM_TYPE.INT32;
                     if (MainV2.comPort.MAV.param.ContainsKey(param_name))
@@ -1463,84 +1541,13 @@ namespace MissionPlanner.GCSViews.ConfigurationView
                         type = MainV2.comPort.MAV.param[param_name].TypeAP;
                     }
 
-                    list.Add(new MAVLink.MAVLinkParam(param_name, double.Parse(Params[Value.Index, e.RowIndex].Value.ToString(), CultureInfo.InvariantCulture),
-                        type));
-                    mcb.setup(param_name, list);
-                    mcb.ValueChanged += (o, x, value) =>
-                    {
-                        Params.CurrentRow.Cells[Value.Index].Value = value;
-                        Params.Invalidate();
-                        mcb.Focus();
-                    };
-                    var frm = mcb.ShowUserControl();
-                    frm.TopMost = true;
-                };
-
-                ThemeManager.ApplyThemeTo(optionsControl);
-                optionsControl.Bounds = Params.GetCellDisplayRectangle(Options.Index, e.RowIndex, false);
-                Params.Controls.Add(optionsControl);
+                    SetFromOptions(row, ParamChoices.Toggle(number(), bit, type).ToString(CultureInfo.InvariantCulture));
+                }), row);
             }
-            // If there are options, create a combo box and populate it with the options
-            else if (options.Count > 0)
+            // If there are options, a list of them to pick one from
+            else if (choices != null)
             {
-                ComboBox cmb = new ComboBox() { Dock = DockStyle.Fill };
-                cmb.DropDownStyle = ComboBoxStyle.DropDownList;
-                cmb.DataSource = options;
-                cmb.DisplayMember = "Value";
-                cmb.ValueMember = "Key";
-
-                // Widen the dropdown menu if the text is too long
-                // https://www.codeproject.com/Articles/5801/Adjust-combo-box-drop-down-list-width-to-longest-s
-                cmb.DropDown += (s, ev) =>
-                {
-                    ComboBox senderComboBox = (ComboBox)s;
-                    int width = senderComboBox.DropDownWidth;
-                    Graphics g = senderComboBox.CreateGraphics();
-                    Font font = senderComboBox.Font;
-                    int vertScrollBarWidth =
-                        (senderComboBox.Items.Count > senderComboBox.MaxDropDownItems)
-                        ? SystemInformation.VerticalScrollBarWidth : 0;
-
-                    int newWidth;
-                    foreach (KeyValuePair<int, string> item in ((ComboBox)s).Items)
-                    {
-                        newWidth = (int)g.MeasureString(item.Value, font).Width
-                            + vertScrollBarWidth;
-                        if (width < newWidth)
-                        {
-                            width = newWidth;
-                        }
-                    }
-                    senderComboBox.DropDownWidth = width;
-                };
-
-                ThemeManager.ApplyThemeTo(cmb);
-
-                // Create a blank panel to hold the combo box
-                // (this blanks out the cell so that the text doesn't peak through)
-                optionsControl = new Panel();
-                ((Panel)optionsControl).BackColor = Params.Rows[e.RowIndex].InheritedStyle.BackColor;
-                optionsControl.Controls.Add(cmb);
-                optionsControl.Bounds = Params.GetCellDisplayRectangle(Options.Index, e.RowIndex, false);
-                Params.Controls.Add(optionsControl);
-
-                // Populate the current selection from the cell value, if it's valid
-                int val = -1;
-                if(int.TryParse(Params[Value.Index, e.RowIndex].Value.ToString(), out val))
-                {
-                    cmb.SelectedValue = val;
-                }
-                else
-                {
-                    cmb.SelectedIndex = -1;
-                }
-
-                // When the combo box selection changes, update the cell value
-                cmb.SelectedIndexChanged += (s, a) =>
-                {
-                    Params.CurrentRow.Cells[Value.Index].Value = cmb.SelectedValue.ToString();
-                    Params.Invalidate();
-                };
+                ShowOptions(new OptionsBox(choices, text, key => SetFromOptions(row, ParamFileLoad.Format(key))), row);
             }
 
             // Otherwise, this is a simple numeric parameter
@@ -1555,7 +1562,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
 
                     ParameterMetaDataRepository.GetParameterIncrement(param_name, ref inc, vehicle);
 
-                    NumericUpDown num = new NumericUpDown() { Dock = DockStyle.Fill };
+                    NumericUpDown num = new NumericUpDown();
 
                     // Set the number of decimal places based on the increment, or the minimum value if it's smaller (but not zero)
                     int decimalPlaces = (int)Math.Round(Math.Max(0, -Math.Log10(Math.Abs(inc))));
@@ -1575,43 +1582,54 @@ namespace MissionPlanner.GCSViews.ConfigurationView
                     val = Math.Max(val, num.Minimum);
                     num.Value = Math.Round(val, num.DecimalPlaces);
 
-                    // Update the cell if the text in the box changes
-                    num.TextChanged += (s, a) =>
+                    // Update the cell as the number in the box is stepped, or typed and left: each digit of it would be
+                    // a value of its own, out of range more often than not
+                    num.ValueChanged += (s, a) =>
                     {
-                        Params.CurrentRow.Cells[Value.Index].Value = num.Text;
-                        Params.Invalidate();
+                        SetFromOptions(row, num.Value.ToString("F" + num.DecimalPlaces, CultureInfo.InvariantCulture));
                     };
 
-                    ThemeManager.ApplyThemeTo(num);
-
-                    optionsControl = new Panel();
-                    ((Panel)optionsControl).BackColor = Params.Rows[e.RowIndex].InheritedStyle.BackColor;
-                    optionsControl.Controls.Add(num);
-                    optionsControl.Bounds = Params.GetCellDisplayRectangle(Options.Index, e.RowIndex, false);
-                    Params.Controls.Add(optionsControl);
-
+                    ShowOptions(num, row, NumberWidth);
                 }
 
             }
 
         }
 
-        // Upate the size and location of our options control whenever a scroll or resize happens
+        private void RemoveOptions()
+        {
+            // taking it out can have the table enter a row, for the focus it leaves behind, and come here again
+            var was = optionsControl;
+            optionsControl = null;
+            _optionsRow = null;
+            if (was == null)
+                return;
+
+            try
+            {
+                Params.Controls.Remove(was);
+                was.Dispose();
+            }
+            catch (Exception ex)
+            {
+                log.Error(ex);
+            }
+        }
+
+        // Upate the size and location of our options control whenever a scroll or resize happens. It is the current row's
+        // only: where another row is current (the rows put in again, or one hidden by a search), that one's is made
         private void optionsControlUpateBounds()
         {
-            if (optionsControl != null)
-            {
-                if (Params.CurrentRow == null)
-                {
-                    Params.Controls.Remove(optionsControl);
-                    optionsControl.Dispose();
-                    optionsControl = null;
-                    return;
-                }
-                var bounds = Params.GetCellDisplayRectangle(Options.Index, Params.CurrentRow.Index, false);
-                optionsControl.Bounds = bounds;
-                optionsControl.Visible = bounds.Height > 0;
-            }
+            if (optionsControl == null || _filling)
+                return;
+
+            var current = Params.CurrentRow;
+            if (current == null || !current.Visible)
+                RemoveOptions();
+            else if (current != _optionsRow)
+                ShowCurrentOptions();
+            else
+                PlaceOptions(current.Index);
         }
 
         private void Params_Scroll(object sender, ScrollEventArgs e)
@@ -1622,7 +1640,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
 
         private void Params_RowHeightChanged(object sender, DataGridViewRowEventArgs e)
         {
-            if(e.Row == Params.CurrentRow || e.Row.Index + 1 == Params.CurrentRow.Index)
+            if(e.Row == Params.CurrentRow || e.Row.Index + 1 == Params.CurrentRow?.Index)
             {
                 optionsControlUpateBounds();
             }

@@ -27,6 +27,9 @@ namespace MissionPlanner.Controls.Scene3D
         {
             public readonly MAVLink.MAV_FRAME Frame;
 
+            /// <summary>Whether the vehicle flies to it.</summary>
+            public bool OnRoute;
+
             public FramedPoint(double lat, double lng, double alt, string tag, MAVLink.MAV_FRAME frame)
                 : base(lat, lng, alt, tag)
             {
@@ -143,6 +146,9 @@ namespace MissionPlanner.Controls.Scene3D
                         var point = new FramedPoint(lat, lng, wp.z, wp.seq.ToString(), (MAVLink.MAV_FRAME)wp.frame);
                         if (cmd == (ushort)MAVLink.MAV_CMD.DO_SET_ROI)
                             point.Tag = "ROI" + wp.seq;
+                        // looked at, or marking where the landing starts: not flown to
+                        point.OnRoute = cmd != (ushort)MAVLink.MAV_CMD.DO_SET_ROI &&
+                                        cmd != (ushort)MAVLink.MAV_CMD.DO_LAND_START;
                         _waypoints.Add(point);
                     }
                     else
@@ -175,9 +181,10 @@ namespace MissionPlanner.Controls.Scene3D
             if (mode == "auto")
             {
                 int wpno = (int)(mav?.cs?.wpno ?? 0);
-                var list = Waypoints().Where(a => a != null).ToList();
-                if (wpno > 0 && wpno < list.Count)
-                    return list[wpno];
+                // by its number: items without a position, such as a landing here, aren't all in the list
+                var number = wpno.ToString();
+                if (wpno > 0)
+                    return Waypoints().FirstOrDefault(a => a != null && a.Tag == number);
             }
 
             return null;
@@ -237,6 +244,20 @@ namespace MissionPlanner.Controls.Scene3D
         }
 
         /// <summary>The ground under a point, or NaN until its elevation cell is in memory.</summary>
+        public double GroundAt(double lat, double lng)
+        {
+            return TerrainAltitude(lat, lng);
+        }
+
+        /// <summary>
+        /// An altitude in a frame above sea level, as a waypoint's is drawn: a relative one from the ground at home, a terrain
+        /// one from the ground under the point.
+        /// </summary>
+        public double AltitudeAt(double lat, double lng, double alt, MAVLink.MAV_FRAME frame)
+        {
+            return FrameAltitude(alt, frame, HomeReference(), TerrainAltitude(lat, lng));
+        }
+
         double TerrainAltitude(double lat, double lng)
         {
             long key = (long)Math.Round(lat * 1e6) * 1000000000L + (long)Math.Round(lng * 1e6);
@@ -261,7 +282,7 @@ namespace MissionPlanner.Controls.Scene3D
         {
             // the line runs from waypoint 1 on, as on the 2D map; home keeps its marker but isn't joined to it
             var waypoints = Waypoints();
-            if (waypoints.Count(a => a != null && a.Tag != "H") < 2)
+            if (waypoints.Count(a => (a as FramedPoint)?.OnRoute == true) < 2)
                 return;
 
             // Rebuilt when the mission or origin changes, and every second while terrain heights are still loading.
@@ -275,7 +296,7 @@ namespace MissionPlanner.Controls.Scene3D
                 double lastAltitude = 0;
                 foreach (var point in waypoints)
                 {
-                    if (point == null || point.Tag == "H")
+                    if ((point as FramedPoint)?.OnRoute != true)
                         continue;
                     double altitude = DrawAltitude(point, home);
 

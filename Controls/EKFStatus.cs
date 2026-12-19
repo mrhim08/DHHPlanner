@@ -1,86 +1,77 @@
-﻿using System;
-using System.Collections.Generic;
+using System;
+using System.ComponentModel;
 using System.Drawing;
-using System.Windows.Forms;
+using System.Linq;
 
 namespace MissionPlanner.Controls
 {
-    public partial class EKFStatus : Form
+    /// <summary>
+    /// The vehicle's position estimator (its EKF): how far its sensors are from what it expects of them, which of its estimates
+    /// are good, as status lights, and what is wrong with it.
+    /// </summary>
+    public class EKFStatus : CardWindow
     {
-        /// <summary>Each bar's theme colour, put back when its value drops below the warning levels.</summary>
-        private readonly Dictionary<VerticalProgressBar2, Color> _themeColors = new Dictionary<VerticalProgressBar2, Color>();
+        // a limit to look into it, and one past which its position can't be relied on
+        private const double Doubtful = 0.5, Bad = 0.8;
+
+        // its estimates, and whether one missing is wrong (red) or only not in use (dim)
+        private static readonly (MAVLink.EKF_STATUS_FLAGS Flag, string Name, bool Needed)[] Estimates =
+        {
+            (MAVLink.EKF_STATUS_FLAGS.EKF_ATTITUDE, "Attitude", true),
+            (MAVLink.EKF_STATUS_FLAGS.EKF_VELOCITY_HORIZ, "Horizontal velocity", true),
+            (MAVLink.EKF_STATUS_FLAGS.EKF_VELOCITY_VERT, "Vertical velocity", false),
+            (MAVLink.EKF_STATUS_FLAGS.EKF_POS_HORIZ_ABS, "Absolute position", true),
+            (MAVLink.EKF_STATUS_FLAGS.EKF_POS_HORIZ_REL, "Relative position", false),
+            (MAVLink.EKF_STATUS_FLAGS.EKF_POS_VERT_ABS, "Altitude", true),
+            (MAVLink.EKF_STATUS_FLAGS.EKF_POS_VERT_AGL, "Height above ground", false),
+            (MAVLink.EKF_STATUS_FLAGS.EKF_PRED_POS_HORIZ_ABS, "Predicted absolute position", false),
+            (MAVLink.EKF_STATUS_FLAGS.EKF_PRED_POS_HORIZ_REL, "Predicted relative position", false)
+        };
+
+        // what is wrong while it is set
+        private static readonly (MAVLink.EKF_STATUS_FLAGS Flag, string Name)[] Faults =
+        {
+            (MAVLink.EKF_STATUS_FLAGS.EKF_UNINITIALIZED, "Not initialized"),
+            (MAVLink.EKF_STATUS_FLAGS.EKF_CONST_POS_MODE, "Constant position mode"),
+            (MAVLink.EKF_STATUS_FLAGS.EKF_GPS_GLITCHING, "GPS glitching")
+        };
 
         public EKFStatus()
         {
-            InitializeComponent();
+            var texts = new ComponentResourceManager(typeof(EKFStatus));
+            Text = texts.GetString("$this.Text");
 
-            Utilities.ThemeManager.ApplyThemeTo(this);
-
-            foreach (var bar in Bars)
-                _themeColors[bar] = bar.ValueColor;
-
-            timer1.Start();
-        }
-
-        private VerticalProgressBar2[] Bars
-        {
-            get { return new[] { ekfvel, ekfposh, ekfposv, ekfcompass, ekfterrain }; }
-        }
-
-        private void tableLayoutPanel1_Paint(object sender, PaintEventArgs e)
-        {
-        }
-
-        private void timer1_Tick(object sender, EventArgs e)
-        {
-            ekfvel.Value = (int)(MainV2.comPort.MAV.cs.ekfvelv * 100);
-            ekfposh.Value = (int)(MainV2.comPort.MAV.cs.ekfposhor * 100);
-            ekfposv.Value = (int)(MainV2.comPort.MAV.cs.ekfposvert * 100);
-            ekfcompass.Value = (int)(MainV2.comPort.MAV.cs.ekfcompv * 100);
-            ekfterrain.Value = (int)(MainV2.comPort.MAV.cs.ekfteralt * 100);
-
-            // Colours are set here rather than by re-theming the whole form every tick, which was slow and, through
-            // the form icon, leaked a GDI handle each time (issue #31).
-            foreach (var item in Bars)
+            var faults = new CardWarning();
+            var errors = new SettingsCard();
+            void Add(string label, Func<float> value)
             {
-                item.ValueColor = _themeColors[item];
-
-                if (item.Value > 50)
-                    item.ValueColor = Color.Orange;
-
-                if (item.Value > 80)
-                    item.ValueColor = Color.Red;
+                var bar = Cell.Bar(() => value(), 0, 1, () => "");
+                bar.Marks = () => new[] {Doubtful, Bad};
+                bar.Tint = () => value() > Bad ? Look.Error : value() > Doubtful ? Look.Warning : (Color?) null;
+                errors.Add(texts.GetString(label + ".Text"), bar, new ValueCell(() => value().ToString("0.00")) {Live = true, Width = 36});
             }
 
-            int idx = 0;
-            for (int bitvalue = 1; bitvalue <= (int)MAVLink.EKF_STATUS_FLAGS.EKF_UNINITIALIZED; bitvalue = bitvalue << 1)
+            Add("label2", () => MainV2.comPort.MAV.cs.ekfvelv);
+            Add("label3", () => MainV2.comPort.MAV.cs.ekfposhor);
+            Add("label4", () => MainV2.comPort.MAV.cs.ekfposvert);
+            Add("label5", () => MainV2.comPort.MAV.cs.ekfcompv);
+            Add("label6", () => MainV2.comPort.MAV.cs.ekfteralt);
+
+            bool Is(MAVLink.EKF_STATUS_FLAGS flag) => (MainV2.comPort.MAV.cs.ekfflags & (int) flag) != 0;
+            var estimates = new SettingsCard();
+            estimates.AddAcross(new LightsCell(Estimates.Select(a =>
+                (a.Name, (Func<Light>) (() => Is(a.Flag) ? Light.Good : a.Needed ? Light.Bad : Light.Off))).ToArray()));
+
+            Page.Add(faults, 0);
+            Page.Add(errors, 8);
+            Page.Add(estimates, 8);
+            SetUp(420);
+            KeepShowing(() =>
             {
-                int currentbit = (MainV2.comPort.MAV.cs.ekfflags & bitvalue);
-
-                var currentflag = (MAVLink.EKF_STATUS_FLAGS)Enum.Parse(typeof(MAVLink.EKF_STATUS_FLAGS), bitvalue.ToString());
-
-                if (flowLayoutPanel1.Controls.Count <= idx)
-                {
-                    // themed once as it is added, as the per-tick re-theme used to
-                    var label = new Label() { Height = 13, Width = flowLayoutPanel1.Width };
-                    flowLayoutPanel1.Controls.Add(label);
-                    Utilities.ThemeManager.ApplyThemeTo(label);
-                }
-
-                flowLayoutPanel1.Controls[idx].Text = currentflag.ToString().Replace("EKF_", "").ToLower() + " " +
-                                                         (currentbit > 0 ? "On " : "Off") + "\r\n";
-
-                flowLayoutPanel1.Controls[idx].ForeColor = ForeColor;
-
-                if ((currentflag == MAVLink.EKF_STATUS_FLAGS.EKF_VELOCITY_HORIZ ||
-                     currentflag == MAVLink.EKF_STATUS_FLAGS.EKF_POS_HORIZ_ABS ||
-                     currentflag == MAVLink.EKF_STATUS_FLAGS.EKF_POS_VERT_ABS) && currentbit == 0)
-                {
-                    flowLayoutPanel1.Controls[idx].ForeColor = Color.Red;
-                }
-
-                idx++;
-            }
+                var wrong = string.Join(" \u00b7 ", Faults.Where(a => Is(a.Flag)).Select(a => a.Name));
+                if (faults.Text != wrong)
+                    faults.Text = wrong;
+            }, 100);
         }
     }
 }

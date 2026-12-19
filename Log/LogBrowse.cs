@@ -213,6 +213,10 @@ namespace MissionPlanner.Log
         {
             InitializeComponent();
 
+            // what can be graphed has a tick box: a field or a bit of one, not a message or an instance of one
+            TreeLook.Apply(treeView1).HasTick = node =>
+                node.Parent != null && (node.Nodes.Count == 0 || "bitmask".Equals(node.FirstNode.Tag));
+
             ThemeManager.ApplyThemeTo(this);
 
             mapoverlay = new GMapOverlay("overlay");
@@ -286,7 +290,7 @@ namespace MissionPlanner.Log
                         int a = 0;
                         foreach (var fileName in openFileDialog1.FileNames)
                         {
-                            Loading.ShowLoading(fileName, this);
+                            Loading.ShowProgress("Loading log", Path.GetFileName(fileName), owner: this);
 
                             if (a == 0)
                             {
@@ -379,7 +383,7 @@ namespace MissionPlanner.Log
 
                 log.Info("process to datagrid " + (GC.GetTotalMemory(false) / 1024.0 / 1024.0));
 
-                Loading.ShowLoading("Scanning coloum widths", this);
+                Loading.ShowLoading("Scanning column widths", this);
 
                 colcount = 0;
 
@@ -3168,31 +3172,6 @@ main()
             }
 
             zg1_ZoomEvent(zg1, null, null);
-        }
-
-        private void treeView1_DrawNode(object sender, DrawTreeNodeEventArgs e)
-        {
-            var area = e.Node.Bounds;
-
-            if (e.Node.Parent == null)
-            {
-                area.X -= 17;
-                area.Width += 17;
-            }
-
-            using (SolidBrush brush = new SolidBrush(treeView1.BackColor))
-            {
-                e.Graphics.FillRectangle(brush, area);
-            }
-
-
-            TextRenderer.DrawText(e.Graphics, e.Node.Text, treeView1.Font, e.Node.Bounds, treeView1.ForeColor,
-                treeView1.BackColor);
-
-            if ((e.State & TreeNodeStates.Focused) == TreeNodeStates.Focused)
-            {
-                ControlPaint.DrawFocusRectangle(e.Graphics, e.Node.Bounds, treeView1.ForeColor, treeView1.BackColor);
-            }
         }
 
         private void LogBrowse_FormClosed(object sender, FormClosedEventArgs e)

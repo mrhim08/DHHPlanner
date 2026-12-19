@@ -7,18 +7,19 @@ using System.Text;
 using System.Windows.Forms;
 
 
-using System.Drawing.Drawing2D;
-
 namespace MissionPlanner.Controls
 {
-    /// <summary>The way a MyButton's drawn arrow points (MyButton.Arrow).</summary>
+    /// <summary>What a MyButton has drawn on it in place of its text (MyButton.Arrow): an arrow the way it points, or a menu's three lines.</summary>
     public enum ButtonArrow
     {
         None,
         Left,
         Right,
         Up,
-        Down
+        Down,
+
+        /// <summary>A menu's three lines, for one that shows and hides a pane of places to go.</summary>
+        Menu
     }
 
     public class MyButton : Button
@@ -70,8 +71,8 @@ namespace MissionPlanner.Controls
         private ButtonArrow _arrow = ButtonArrow.None;
 
         /// <summary>
-        /// Draws a filled triangle pointing this way, in the text colour, instead of the text. Font arrows (◄ ►) are a
-        /// few jagged pixels on a small button and differ from font to font.
+        /// Draws an arrow pointing this way, in the text color, instead of the text. Font arrows (◄ ►) are a few jagged
+        /// pixels on a small button and differ from font to font.
         /// </summary>
         [System.ComponentModel.Browsable(true), System.ComponentModel.Category("Appearance")]
         [DefaultValue(ButtonArrow.None)]
@@ -103,117 +104,64 @@ namespace MissionPlanner.Controls
             {
                 Graphics gr = pevent.Graphics;
 
-                gr.Clear(this.BackColor);
+                gr.Clear(Flat.Behind(this));
 
-                gr.SmoothingMode = SmoothingMode.AntiAlias;
+                PaintButton(gr, ClientRectangle, Flat.Behind(this), _mouseover, _mousedown);
 
-                Rectangle outside = new Rectangle(0, 0, this.Width, this.Height);
-
-                LinearGradientBrush linear = new LinearGradientBrush(outside, BGGradTop, BGGradBot, LinearGradientMode.Vertical);
-
-                Pen mypen = new Pen(Outline, 1);
-
-                GraphicsPath outline = new GraphicsPath();
-
-                float wid = this.Height / 3f;
-
-                wid = 1;
-
-                int width = this.Width - 1;
-                int height = this.Height - 1;
-
-                // tl
-                outline.AddArc(0, 0, wid, wid, 180, 90);
-                // top line
-                outline.AddLine(wid, 0, width - wid, 0);
-                // tr
-                outline.AddArc(width - wid, 0, wid, wid, 270, 90);
-                // br
-                outline.AddArc(width - wid, height - wid, wid, wid, 0, 90);
-                // bottom line
-                outline.AddLine(wid, height, width - wid, height);
-                // bl
-                outline.AddArc(0, height - wid, wid, wid, 90, 90);
-                // left line
-                outline.AddLine(0, height - wid, 0, wid - wid / 2);
-
-
-                gr.FillPath(linear, outline);
-
-                gr.DrawPath(mypen, outline);
-
-                SolidBrush mybrush = this.Enabled ? new SolidBrush(TextColor) : new SolidBrush(TextColorNotEnabled);
-
-                if (_mouseover)
-                {
-                    SolidBrush brush = new SolidBrush(ColorMouseOver);
-
-                    gr.FillPath(brush, outline);
-                }
-                if (_mousedown)
-                {
-                    SolidBrush brush = new SolidBrush(ColorMouseDown);
-
-                    gr.FillPath(brush, outline);
-                }
-
-                if (!this.Enabled)
-                {
-                    SolidBrush brush = new SolidBrush(_ColorNotEnabled);
-
-                    gr.FillPath(brush, outline);
-                }
-
-
-                if (_arrow != ButtonArrow.None)
-                {
-                    DrawArrow(gr, mybrush);
-                }
-                else
-                {
-                    StringFormat stringFormat = new StringFormat();
-                    stringFormat.Alignment = StringAlignment.Center;
-                    stringFormat.LineAlignment = StringAlignment.Center;
-
-                    string display = this.Text;
-                    int amppos = display.IndexOf('&');
-                    if (amppos != -1)
-                        display = display.Remove(amppos, 1);
-
-                    gr.DrawString(display, this.Font, mybrush, outside, stringFormat);
-                }
+                // where the keyboard got to it, as Tab does
+                if (Focused && ShowFocusCues)
+                    Flat.DrawEdge(gr, Rectangle.Inflate(ClientRectangle, -2, -2), FocusColor);
             }
             catch { }
 
             inOnPaint = false;
         }
 
-        /// <summary>A triangle in the middle of the button, two fifths of its smaller side long.</summary>
-        private void DrawArrow(Graphics gr, Brush brush)
+        /// <summary>
+        /// Draws the button somewhere else, as it would look there: for what draws its own buttons (the PLAN map's) to have
+        /// them as the rest of the app's, with this one hidden to hold the text, colors and whether it is enabled.
+        /// </summary>
+        /// <param name="back">What it is on there, if that isn't what this one is on.</param>
+        public void DrawAt(Graphics g, Rectangle bounds, bool hover, bool pressed, Color? back = null)
         {
-            float cx = this.Width / 2f, cy = this.Height / 2f;
-            float half = Math.Min(this.Width, this.Height) / 5f;
-            // the point sits a third of the way past the centre, so the triangle's area is centred
-            float tip = half * 4 / 3f, back = half * 2 / 3f;
-
-            PointF[] points;
-            switch (_arrow)
+            var state = g.Save();
+            try
             {
-                case ButtonArrow.Left:
-                    points = new[] { new PointF(cx - tip, cy), new PointF(cx + back, cy - half), new PointF(cx + back, cy + half) };
-                    break;
-                case ButtonArrow.Right:
-                    points = new[] { new PointF(cx + tip, cy), new PointF(cx - back, cy - half), new PointF(cx - back, cy + half) };
-                    break;
-                case ButtonArrow.Up:
-                    points = new[] { new PointF(cx, cy - tip), new PointF(cx - half, cy + back), new PointF(cx + half, cy + back) };
-                    break;
-                default:
-                    points = new[] { new PointF(cx, cy + tip), new PointF(cx - half, cy - back), new PointF(cx + half, cy - back) };
-                    break;
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.SystemDefault;
+                PaintButton(g, bounds, back ?? Flat.Behind(this), hover, pressed);
+            }
+            finally
+            {
+                g.Restore(state);
+            }
+        }
+
+        /// <summary>One of less weight, beside the one thing to do: a chip of what it is on.</summary>
+        public bool Quiet { get; set; }
+
+        /// <summary>The color of the line in it that shows it has the keyboard.</summary>
+        protected virtual Color FocusColor => TextColor;
+
+        /// <summary>What is drawn round it, or nothing (empty): a button that waits for a key or a click has it.</summary>
+        protected virtual Color EdgeColor => Color.Empty;
+
+        /// <summary>Draws it in a rectangle, as it is when it isn't enabled, is under the pointer or is pressed.</summary>
+        protected virtual void PaintButton(Graphics gr, Rectangle bounds, Color back, bool mouseover, bool mousedown)
+        {
+            if (Quiet && Enabled)
+            {
+                var on = Flat.InkOn(back);
+                Flat.FillFace(gr, bounds, mousedown ? BGGradTop : mouseover ? Flat.Blend(back, BGGradTop, 0.22) : Flat.Blend(back, on, 0.09));
+                Flat.DrawText(gr, Flat.Caption(Text), Font, mousedown ? TextColor : Flat.Blend(back, on, 0.92), bounds, pad: 3);
+                return;
             }
 
-            gr.FillPolygon(brush, points);
+            // flat, in the top one of its colors
+            var ink = Flat.DrawButton(gr, bounds, _arrow == ButtonArrow.None ? Flat.Caption(this.Text) : null, this.Font, BGGradTop,
+                TextColor, back, mouseover, mousedown, Enabled);
+            Flat.DrawArrow(gr, ink, bounds, _arrow);
+            if (!EdgeColor.IsEmpty)
+                Flat.DrawEdge(gr, bounds, EdgeColor, 2);
         }
 
         protected override void OnClick(EventArgs e)

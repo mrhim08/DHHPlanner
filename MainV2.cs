@@ -55,6 +55,58 @@ namespace MissionPlanner
             LogManager.GetLogger(System.Reflection.MethodBase.GetCurrentMethod().DeclaringType);
 
         public static menuicons displayicons; //do not initialize to allow update of custom icons
+
+        // the logo on the top bar: how high it is, the room either side of it, and the more after it
+        private const int LogoHeight = 30, LogoRoom = 10, LogoAfter = 4;
+
+        // the logo at a height: a picture made at that height as it is, as resizing softens it, else resized (DHHPlanner's
+        // logo, Resources/0d92fed790a3a70170e61a86db103f399a595c70.png, is resized)
+        private static Bitmap LogoOf(Image picture, int high)
+        {
+            if (picture.Height == high)
+                return new Bitmap(picture);
+
+            var logo = new Bitmap(Math.Max(1, picture.Width * high / picture.Height), high);
+            using (var g = Graphics.FromImage(logo))
+            {
+                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+                g.DrawImage(picture, new Rectangle(0, 0, logo.Width, logo.Height));
+            }
+
+            return logo;
+        }
+
+        // the connect button's plug, apart to connect and together to disconnect, colored as the screens' icons are, but for
+        // the disconnecting one's red. Untagged: the timer that keeps the button to the link tags it once it has done the rest
+        // (the port boxes, the link stats), which a tag already there would have it skip
+        private static Image ConnectIcon(bool connected)
+        {
+            var plug = displayicons == null
+                ? connected ? Properties.Resources.light_disconnect_icon : Properties.Resources.light_connect_icon
+                : connected ? displayicons.disconnect : displayicons.connect;
+            var icon = ThemeManager.RecolorMenuIcon(plug, 32, connected ? Look.Error : (Color?) null);
+            // the plug as it is, where it couldn't be colored: never none, as the timer tags what it gets
+            if (icon == null)
+                return plug;
+            plug.Dispose();
+            return icon;
+        }
+
+        // the button's plug and its word, together, on the window's thread: a disconnect can come from another (the computer
+        // going to sleep). The timer finishes it.
+        private void ShowConnectButton(bool connected)
+        {
+            if (InvokeRequired)
+            {
+                BeginInvoke((MethodInvoker) (() => ShowConnectButton(connected)));
+                return;
+            }
+
+            MenuConnect.Image = ConnectIcon(connected);
+            MenuConnect.Text = connected ? Strings.DISCONNECTc : Strings.CONNECTc;
+        }
+
         public static string running_directory = Settings.GetRunningDirectory();
 
         public abstract class menuicons
@@ -443,6 +495,9 @@ namespace MissionPlanner
         public ConcurrentDictionary<string, adsb.PointLatLngAltHdg> adsbPlanes =
             new ConcurrentDictionary<string, adsb.PointLatLngAltHdg>();
 
+        // whether the parameters' bar was shown for a download, to be filled as it ends
+        private bool _paramsBar;
+
         public static string titlebar;
 
         /// <summary>
@@ -650,6 +705,9 @@ namespace MissionPlanner
         {
             log.Info("Mainv2 ctor");
 
+            // a fence's corners on PLAN as the dots it draws a polygon's with, not pins (the DATA map has none)
+            MissionPlanner.ArduPilot.WPOverlay.FenceCorner = point => new GMapMarkerCorner(point);
+
             SetStyle(ControlStyles.OptimizedDoubleBuffer, true);
 
             // create one here - but override on load
@@ -770,7 +828,7 @@ namespace MissionPlanner
 
             Utilities.ThemeManager.ApplyThemeTo(this);
 
-            // Configure autohide menu button - thin gray bar with green hover
+            // Autohide's strip along the top, where the bar comes down from: gray, in the accent under the pointer
             menu.Text = "";
             menu.Height = 4;
             menu.Dock = DockStyle.Top;
@@ -778,7 +836,7 @@ namespace MissionPlanner
             menu.BGGradTop = grayColor;
             menu.BGGradBot = grayColor;
             menu.Outline = grayColor;
-            menu.ColorMouseOver = Color.FromArgb(100, 0x94, 0xc1, 0x1f); // Semi-transparent green on hover
+            menu.ColorMouseOver = Color.FromArgb(160, MapButton.Accent);
 
             // define default basestream
             comPort.BaseStream = new SerialPort();
@@ -973,16 +1031,21 @@ namespace MissionPlanner
                 //System.ArgumentException: Font 'Arial' does not support style 'Regular'.
 
                 log.Fatal(e);
-                CustomMessageBox.Show($"{e}\n\n Font Issues? Please install this http://www.microsoft.com/en-us/download/details.aspx?id=16083");
+                Tracking.AddException(e);
+                CustomMessageBox.Show($"{e}\n\n Font Issues? Please install this http://www.microsoft.com/en-us/download/details.aspx?id=16083", Strings.ERROR);
                 //splash.Close();
                 //this.Close();
-                Application.Exit();
+                // not Application.Exit, which leaves this window to be run half made, without the app's handler of what goes
+                // wrong: the process ends, its last events (this one) sent as it does
+                Environment.Exit(1);
             }
             catch (Exception e)
             {
                 log.Fatal(e);
-                CustomMessageBox.Show($"A Major error has occured : {e}");
-                Application.Exit();
+                Tracking.AddException(e);
+                CustomMessageBox.Show($"A major error has occurred: {e}", Strings.ERROR);
+                // as above
+                Environment.Exit(1);
             }
 
             //set first instance display configuration
@@ -1195,12 +1258,20 @@ namespace MissionPlanner
                 this.Icon = ThemeManager.FormIcon;
             }
 
-            MenuArduPilot.Image = new Bitmap(Properties.Resources._0d92fed790a3a70170e61a86db103f399a595c70,
-                (int) (200), 31);
-            MenuArduPilot.Width = MenuArduPilot.Image.Width;
+            var logoImage = Properties.Resources._0d92fed790a3a70170e61a86db103f399a595c70;
+            // as high as the screens' icons, with a little room round it to be pressed, and a little more between it and the
+            // connection corner
+            MenuArduPilot.Image = LogoOf(logoImage, LogoHeight);
+            MenuArduPilot.Width = MenuArduPilot.Image.Width + LogoRoom * 2;
+            MenuArduPilot.Margin = new Padding(0, 0, LogoAfter, 0);
             // as tall as the bar, as the screens' buttons are, so its highlight fills it top to bottom
             MenuArduPilot.Height = MainMenu.DisplayRectangle.Height;
+            // the logo is a link: the hand over it, no card
+            (MainMenu as MainMenuStrip)?.Links.Add(MenuArduPilot);
             MainMenu.SizeChanged += (s, e) => MenuArduPilot.Height = MainMenu.DisplayRectangle.Height;
+            // the bar's panel as high as the screens' buttons: it came out 11 px short of them, Connect's height, which the port
+            // boxes filled from edge to edge and the buttons' names ran off
+            panel1.MinimumSize = new Size(0, 58);
 
             if (Program.Logo2 != null)
                 MenuArduPilot.Image = Program.Logo2;
@@ -1308,7 +1379,7 @@ namespace MissionPlanner
             MenuInitConfig.Image = ThemeManager.RecolorMenuIcon(Properties.Resources.icon_setup);
             MenuSimulation.Image = ThemeManager.RecolorMenuIcon(Properties.Resources.icon_sitl);
             MenuConfigTune.Image = ThemeManager.RecolorMenuIcon(Properties.Resources.icon_config);
-            MenuConnect.Image = displayicons.connect;
+            ShowConnectButton(comPort?.BaseStream?.IsOpen == true);
             MenuHelp.Image = ThemeManager.RecolorMenuIcon(displayicons.help);
 
 
@@ -1416,10 +1487,40 @@ namespace MissionPlanner
                 // there will be something to see
                 // size the inside to the stats, so the borders don't cut off the right of the graph
                 this.connectionStatsForm.ClientSize = AttachConnectionStats();
+                PlaceUnderConnection(this.connectionStatsForm);
             }
 
             this.connectionStatsForm.Show();
             ThemeManager.ApplyThemeTo(this.connectionStatsForm);
+        }
+
+        /// <summary>
+        /// A window opened from the connection corner just under it, its right edge at the corner's, where it fits on that
+        /// screen; else in the middle of the screen.
+        /// </summary>
+        private void PlaceUnderConnection(Form form)
+        {
+            try
+            {
+                var corner = _connectionControl;
+                if (corner != null && corner.IsHandleCreated && corner.Visible && WindowState != FormWindowState.Minimized)
+                {
+                    var under = corner.RectangleToScreen(corner.ClientRectangle);
+                    var at = new Rectangle(under.Right - form.Width, under.Bottom + 4, form.Width, form.Height);
+                    if (Screen.FromRectangle(under).WorkingArea.Contains(at))
+                    {
+                        form.StartPosition = FormStartPosition.Manual;
+                        form.Location = at.Location;
+                        return;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                log.Error(ex);
+            }
+
+            form.StartPosition = FormStartPosition.CenterScreen;
         }
 
         private void CMB_serialport_DropDown(object sender, EventArgs e)
@@ -1569,10 +1670,8 @@ namespace MissionPlanner
             if (!string.IsNullOrEmpty(picked) && !items.Contains(picked))
                 items.Insert(afterPorts, picked);
 
-            // names may have come in with this read: the box's, and the list's when it is open
+            // names may have come in with this read
             combo.Invalidate();
-            if (combo.DroppedDown)
-                _connectionControl.RedrawPortList();
 
             if (items.SequenceEqual(combo.Items.Cast<object>().Select(a => a?.ToString())))
                 return;
@@ -1632,8 +1731,18 @@ namespace MissionPlanner
             }
         }
 
+        // A screen's button, or its key, while that screen shows does nothing: showing it again takes it down and builds it
+        // afresh. Showing the one showing is for a connect or a disconnect, which rebuilds Setup and Config.
+        private bool Showing(string screen)
+        {
+            var current = MyView.current;
+            return current != null && current.Name == screen && current.Control != null && !current.Control.IsDisposed;
+        }
+
         private void MenuFlightData_Click(object sender, EventArgs e)
         {
+            if (Showing("FlightData"))
+                return;
             MyView.ShowScreen("FlightData");
 
             // save config
@@ -1642,6 +1751,8 @@ namespace MissionPlanner
 
         private void MenuFlightPlanner_Click(object sender, EventArgs e)
         {
+            if (Showing("FlightPlanner"))
+                return;
             MyView.ShowScreen("FlightPlanner");
 
             // save config
@@ -1650,6 +1761,8 @@ namespace MissionPlanner
 
         public void MenuSetup_Click(object sender, EventArgs e)
         {
+            if (Showing("HWConfig"))
+                return;
             if (Settings.Instance.GetBoolean("password_protect") == false)
             {
                 MyView.ShowScreen("HWConfig");
@@ -1677,11 +1790,15 @@ namespace MissionPlanner
 
         private void MenuSimulation_Click(object sender, EventArgs e)
         {
+            if (Showing("Simulation"))
+                return;
             MyView.ShowScreen("Simulation");
         }
 
         private void MenuTuning_Click(object sender, EventArgs e)
         {
+            if (Showing("SWConfig"))
+                return;
             if (Settings.Instance.GetBoolean("password_protect") == false)
             {
                 MyView.ShowScreen("SWConfig");
@@ -1709,6 +1826,8 @@ namespace MissionPlanner
 
         private void MenuTerminal_Click(object sender, EventArgs e)
         {
+            if (Showing("Terminal"))
+                return;
             MyView.ShowScreen("Terminal");
         }
 
@@ -1737,6 +1856,10 @@ namespace MissionPlanner
             {
                 log.Error(ex);
             }
+
+            // the title names the vehicle connected, so none now
+            if (comPort == MainV2.comPort && titlebar != null)
+                this.Text = titlebar;
 
             // now that we have closed the connection, cancel the connection stats
             // so that the 'time connected' etc does not grow, but the user can still
@@ -1778,7 +1901,7 @@ namespace MissionPlanner
             {
             }
 
-            this.MenuConnect.Image = global::MissionPlanner.Properties.Resources.light_connect_icon;
+            ShowConnectButton(false);
         }
 
         /// <summary>
@@ -2107,7 +2230,9 @@ namespace MissionPlanner
                     Settings.Instance[_connectionControl.CMB_serialport.Text.Replace(" ","_") + "_BAUD"] =
                         _connectionControl.CMB_baudrate.Text;
 
-                    this.Text = titlebar + " " + comPort.MAV.VersionString + " on " + comPort.MAV.SerialString;
+                    // the board's serial line only where it sent one, which SITL and some boards don't
+                    var board = comPort.MAV.SerialString?.Trim();
+                    this.Text = titlebar + " " + comPort.MAV.VersionString?.Trim() + (string.IsNullOrEmpty(board) ? "" : " on " + board);
 
                     // refresh config window if needed
                     if (MyView.current != null && showui)
@@ -2128,69 +2253,14 @@ namespace MissionPlanner
                         }
                     }
 
-                    // get any rallypoints
-                    // The vehicle picks both the value and the reported type of any parameter,
-                    // so this string can be "3.5", "NaN" or "1E+30". int.Parse() throws on those,
-                    // and this runs in the if condition, before the try below and before showui.
-                    if (MainV2.comPort.MAV.param.ContainsKey("RALLY_TOTAL") &&
-                        int.TryParse(MainV2.comPort.MAV.param["RALLY_TOTAL"].ToString(), out var rallyTotal) &&
-                        rallyTotal > 0 && showui)
-                    {
-                        try
-                        {
-                            FlightPlanner.getRallyPointsToolStripMenuItem_Click(null, null);
-
-                            double maxdist = 0;
-
-                            foreach (var rally in comPort.MAV.rallypoints)
-                            {
-                                foreach (var rally1 in comPort.MAV.rallypoints)
-                                {
-                                    var pnt1 = new PointLatLngAlt(rally.Value.y / 10000000.0f, rally.Value.x / 10000000.0f);
-                                    var pnt2 = new PointLatLngAlt(rally1.Value.y / 10000000.0f,
-                                        rally1.Value.x / 10000000.0f);
-
-                                    var dist = pnt1.GetDistance(pnt2);
-
-                                    maxdist = Math.Max(maxdist, dist);
-                                }
-                            }
-
-                            if (comPort.MAV.param.ContainsKey("RALLY_LIMIT_KM") &&
-                                (maxdist / 1000.0) > (float)comPort.MAV.param["RALLY_LIMIT_KM"])
-                            {
-                                CustomMessageBox.Show(Strings.Warningrallypointdistance + " " +
-                                                      (maxdist / 1000.0).ToString("0.00") + " > " +
-                                                      (float)comPort.MAV.param["RALLY_LIMIT_KM"]);
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            log.Warn(ex);
-                        }
-                    }
-
-                    // get any fences
-                    if (MainV2.comPort.MAV.param.ContainsKey("FENCE_TOTAL") &&
-                        int.TryParse(MainV2.comPort.MAV.param["FENCE_TOTAL"].ToString(), out var fenceTotal) &&
-                        fenceTotal > 1 &&
-                        MainV2.comPort.MAV.param.ContainsKey("FENCE_ACTION") && showui)
-                    {
-                        try
-                        {
-                            FlightPlanner.GeoFencedownloadToolStripMenuItem_Click(null, null);
-                        }
-                        catch (Exception ex)
-                        {
-                            log.Warn(ex);
-                        }
-                    }
+                    if (showui)
+                        ReadRallyAndFence(comPort);
 
                     //Add HUD custom items source
                     HUD.Custom.src = MainV2.comPort.MAV.cs;
 
                     // set connected icon
-                    this.MenuConnect.Image = displayicons.disconnect;
+                    ShowConnectButton(true);
                 });
             }
             catch (Exception ex)
@@ -2212,6 +2282,73 @@ namespace MissionPlanner
             }
         }
 
+
+        /// <summary>
+        /// Reads the vehicle's rally points and fence, where it has any, for the maps. Off the window's thread, which a vehicle
+        /// slow to answer would otherwise hold up.
+        /// </summary>
+        private void ReadRallyAndFence(MAVLinkInterface port)
+        {
+            var mav = port.MAV;
+
+            // The vehicle picks both the value and the reported type of any parameter,
+            // so this string can be "3.5", "NaN" or "1E+30". int.Parse() throws on those.
+            int Total(string name) =>
+                mav.param.ContainsKey(name) && int.TryParse(mav.param[name].ToString(), out var total) ? total : 0;
+
+            bool rally = Total("RALLY_TOTAL") > 0;
+            bool fence = Total("FENCE_TOTAL") > 1 && mav.param.ContainsKey("FENCE_ACTION");
+            bool fenceItems = (mav.cs.capabilities & (uint) MAVLink.MAV_PROTOCOL_CAPABILITY.MISSION_FENCE) > 0;
+
+            Task.Run(async () =>
+            {
+                if (rally)
+                {
+                    try
+                    {
+                        await mav_mission.download(port, mav.sysid, mav.compid, MAVLink.MAV_MISSION_TYPE.RALLY)
+                            .ConfigureAwait(false);
+                        this.BeginInvokeIfRequired(() => WarnOfDistantRallyPoints(mav));
+                    }
+                    catch (Exception ex)
+                    {
+                        log.Warn(ex);
+                    }
+                }
+
+                if (!fence)
+                    return;
+
+                try
+                {
+                    if (fenceItems)
+                        await mav_mission.download(port, mav.sysid, mav.compid, MAVLink.MAV_MISSION_TYPE.FENCE)
+                            .ConfigureAwait(false);
+                    else // the old protocol's, which draws it as it reads
+                        this.BeginInvokeIfRequired(() => FlightPlanner.GeoFencedownloadToolStripMenuItem_Click(null, null));
+                }
+                catch (Exception ex)
+                {
+                    log.Warn(ex);
+                    if (port.BaseStream != null && port.BaseStream.IsOpen)
+                        this.BeginInvokeIfRequired(() => CustomMessageBox.Show("Failed to get fence point", Strings.ERROR));
+                }
+            });
+        }
+
+        private static void WarnOfDistantRallyPoints(MAVState mav)
+        {
+            // 0 is no limit
+            if (!mav.param.ContainsKey("RALLY_LIMIT_KM") || (double) mav.param["RALLY_LIMIT_KM"] <= 0)
+                return;
+
+            var points = mav.rallypoints.Values.Select(a => new PointLatLngAlt(a.x / 1.0e7, a.y / 1.0e7)).ToList();
+            double furthest = points.SelectMany(a => points, (a, b) => a.GetDistance(b)).DefaultIfEmpty(0).Max() / 1000.0;
+            var limit = (double) mav.param["RALLY_LIMIT_KM"];
+
+            if (furthest > limit)
+                CustomMessageBox.Show(Strings.Warningrallypointdistance + " " + furthest.ToString("0.00") + " > " + limit);
+        }
 
         private void MenuConnect_Click(object sender, EventArgs e)
         {
@@ -2262,7 +2399,17 @@ namespace MissionPlanner
             }
             else
             {
-                doConnect(comPort, _connectionControl.CMB_serialport.Text, _connectionControl.CMB_baudrate.Text);
+                // TCP and UDP open with what the corner's fields hold, the address and port, without asking for them
+                var port = _connectionControl.CMB_serialport.Text;
+                ConnectionControl.AnswerPrompts = port == "TCP" || port == "UDP";
+                try
+                {
+                    doConnect(comPort, port, _connectionControl.CMB_baudrate.Text);
+                }
+                finally
+                {
+                    ConnectionControl.AnswerPrompts = false;
+                }
             }
 
             _connectionControl.UpdateSysIDS();
@@ -2912,7 +3059,7 @@ namespace MissionPlanner
                     {
                         this.BeginInvoke((MethodInvoker) delegate
                         {
-                            this.MenuConnect.Image = displayicons.disconnect;
+                            this.MenuConnect.Image = ConnectIcon(true);
                             this.MenuConnect.Image.Tag = "Disconnect";
                             this.MenuConnect.Text = Strings.DISCONNECTc;
                             _connectionControl.IsConnected(true);
@@ -2925,7 +3072,7 @@ namespace MissionPlanner
                     {
                         this.BeginInvoke((MethodInvoker) delegate
                         {
-                            this.MenuConnect.Image = displayicons.connect;
+                            this.MenuConnect.Image = ConnectIcon(false);
                             this.MenuConnect.Image.Tag = "Connect";
                             this.MenuConnect.Text = Strings.CONNECTc;
                             _connectionControl.IsConnected(false);
@@ -3327,6 +3474,7 @@ namespace MissionPlanner
                     {
                         if (comPort.MAV.param.TotalReported > 0 && comPort.BaseStream.IsOpen)
                         {
+                            _paramsBar = true;
                             this.BeginInvokeIfRequired(() =>
                             {
                                 try
@@ -3341,6 +3489,12 @@ namespace MissionPlanner
                                 }
                             });
                         }
+                    }
+                    else if (_paramsBar)
+                    {
+                        // done: the bar full, then gone
+                        _paramsBar = false;
+                        this.BeginInvokeIfRequired(() => instance.status1.Percent = 100);
                     }
 
                     // send a hb every seconds from gcs to ap
@@ -4811,6 +4965,8 @@ namespace MissionPlanner
 
         private void MenuHelp_Click(object sender, EventArgs e)
         {
+            if (Showing("Help"))
+                return;
             MyView.ShowScreen("Help");
         }
 
@@ -5135,26 +5291,19 @@ namespace MissionPlanner
             }
         }
 
-        private void MainMenu_MouseLeave(object sender, EventArgs e)
-        {
-            if (_connectionControl.PointToClient(Control.MousePosition).Y < MainMenu.Height)
-                return;
-
-            this.SuspendLayout();
-
-            panel1.Visible = false;
-
-            this.ResumeLayout();
-        }
+        // Autohide: the bar off the screen but for the thin strip along the top (menu), sliding down over the screen when the
+        // pointer comes to that and back up once the pointer has been off the bar a moment, unless a list or menu opened from it
+        // is open or a button is held. A timer watches the pointer, as it leaves the bar over any of its many controls.
+        private const int AutoHideStayMs = 350, AutoHideSlideMs = 140;
+        private readonly System.Windows.Forms.Timer _autoHide = new System.Windows.Forms.Timer {Interval = 15};
+        private bool _barWanted;
+        private double _barShown;
+        private int _barAway, _barLast;
 
         void menu_MouseEnter(object sender, EventArgs e)
         {
-            this.SuspendLayout();
-            panel1.Location = new Point(0, 0);
-            panel1.Width = menu.Width;
-            panel1.BringToFront();
-            panel1.Visible = true;
-            this.ResumeLayout();
+            _barWanted = true;
+            _barAway = 0;
         }
 
         private void autoHideToolStripMenuItem_Click(object sender, EventArgs e)
@@ -5168,29 +5317,86 @@ namespace MissionPlanner
         {
             autoHideToolStripMenuItem.Checked = hide;
 
+            this.SuspendLayout();
             if (!hide)
             {
-                this.SuspendLayout();
+                _autoHide.Stop();
                 panel1.Dock = DockStyle.Top;
                 panel1.SendToBack();
                 panel1.Visible = true;
                 menu.Visible = false;
-                MainMenu.MouseLeave -= MainMenu_MouseLeave;
-                panel1.MouseLeave -= MainMenu_MouseLeave;
-                toolStripConnectionControl.MouseLeave -= MainMenu_MouseLeave;
-                this.ResumeLayout();
             }
             else
             {
-                this.SuspendLayout();
                 panel1.Dock = DockStyle.None;
                 panel1.Visible = false;
-                MainMenu.MouseLeave += MainMenu_MouseLeave;
-                panel1.MouseLeave += MainMenu_MouseLeave;
-                toolStripConnectionControl.MouseLeave += MainMenu_MouseLeave;
+                _barShown = 0;
+                _barWanted = false;
                 menu.Visible = true;
                 menu.SendToBack();
-                this.ResumeLayout();
+                _autoHide.Tick -= AutoHideTick;
+                _autoHide.Tick += AutoHideTick;
+                _barLast = Environment.TickCount;
+                _autoHide.Start();
+            }
+
+            this.ResumeLayout();
+        }
+
+        private void AutoHideTick(object sender, EventArgs e)
+        {
+            int now = Environment.TickCount, step = Math.Max(1, unchecked(now - _barLast));
+            _barLast = now;
+
+            var at = PointToClient(MousePosition);
+            bool overTop = at.X >= 0 && at.X < ClientSize.Width && at.Y >= 0 && at.Y <= menu.Height;
+            bool overBar = panel1.Visible && panel1.Bounds.Contains(at);
+            bool open = DropList.IsOpen || ToolbarIconMenu.AnyOpen || CTX_mainmenu.Visible;
+            bool held = _barWanted && MouseButtons != MouseButtons.None;
+            if (overTop || overBar || open || held)
+            {
+                _barWanted = true;
+                _barAway = 0;
+            }
+            else if (_barWanted && (_barAway += step) >= AutoHideStayMs)
+            {
+                _barWanted = false;
+            }
+
+            double target = _barWanted ? 1 : 0;
+            if (_barShown != target)
+            {
+                double by = step / (double) AutoHideSlideMs;
+                _barShown = target > _barShown ? Math.Min(1, _barShown + by) : Math.Max(0, _barShown - by);
+                PlaceHiddenBar();
+            }
+            else if (_barShown > 0 && panel1.Width != ClientSize.Width)
+            {
+                // the window resized while it is down
+                PlaceHiddenBar();
+            }
+
+            // quicker while it moves
+            int interval = _barShown != (_barWanted ? 1 : 0) ? 15 : 50;
+            if (_autoHide.Interval != interval)
+                _autoHide.Interval = interval;
+        }
+
+        // down by how far it has come, easing in at the end, over what is under it
+        private void PlaceHiddenBar()
+        {
+            if (_barShown <= 0)
+            {
+                panel1.Visible = false;
+                return;
+            }
+
+            double eased = 1 - (1 - _barShown) * (1 - _barShown);
+            panel1.SetBounds(0, (int) Math.Round((eased - 1) * panel1.Height), ClientSize.Width, panel1.Height);
+            if (!panel1.Visible)
+            {
+                panel1.Visible = true;
+                panel1.BringToFront();
             }
         }
 
@@ -5652,45 +5858,11 @@ namespace MissionPlanner
             }
         }
 
-        //Handle QV panel coloring from warning engine
+        // the Warning Manager's color for a value, on the dashboard's tiles of it ("NoColor" for none)
         private void WarningEngine_QuickPanelColoring(string name, string color)
         {
-            // return if we still initialize
-            if (FlightData == null) return;
-
-            //Find panel with
-            foreach (var q in FlightData.tabQuick.Controls["tableLayoutPanelQuick"].Controls)
-            {
-                QuickView qv = (QuickView) q;
-
-                //Get the data field name bind to the control
-                var fieldname = qv.DataBindings[0].BindingMemberInfo.BindingField;
-
-                if (fieldname == name)
-                {
-
-                    if (color == "NoColor")
-                    {
-                        qv.BackColor = ThemeManager.BGColor;
-                        qv.numberColor = qv.numberColorBackup; //Restore original color from backup :)
-                        qv.ForeColor = ThemeManager.TextColor;
-
-
-                    }
-                    else
-                    {
-                        qv.BackColor = Color.FromName(color);
-                        // Ensure color is readable on the background
-                        qv.numberColor = (((qv.BackColor.R + qv.BackColor.B + qv.BackColor.G) / 3) > 128)
-                            ? Color.Black
-                            : Color.White;
-                        qv.ForeColor = qv.numberColor; //Same as the number
-                    }
-
-                    //We have our panel, color it and exit loop
-                    break;
-                }
-            }
+            // still starting
+            FlightData?.DashboardData.Mark(name, color);
         }
 
     }

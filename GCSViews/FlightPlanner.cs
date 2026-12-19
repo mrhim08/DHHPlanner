@@ -69,20 +69,6 @@ namespace MissionPlanner.GCSViews
         }
 
 
-        private void but_mincommands_Click(object sender, System.EventArgs e)
-        {
-            if (panelWaypoints.Height <= 30)
-            {
-                panelWaypoints.Height = 166;
-                but_mincommands.Text = @"˅";
-            }
-            else
-            {
-                panelWaypoints.Height = but_mincommands.Height;
-                but_mincommands.Text = @"˄";
-            }
-        }
-
         public static GMapOverlay airportsoverlay;
         public static GMapOverlay objectsoverlay;
         public static GMapOverlay poioverlay = new GMapOverlay("POI");
@@ -116,7 +102,8 @@ namespace MissionPlanner.GCSViews
         public GMapPolygon geofencepolygon;
         private bool grid;
         private List<int> groupmarkers = new List<int>();
-        private List<List<Locationwp>> history = new List<List<Locationwp>>();
+        private List<PlanStep> history = new List<PlanStep>();
+        private List<PlanStep> undone = new List<PlanStep>();
         private bool isMouseClickOffMenu;
         private bool isMouseDown;
         private bool isMouseDraging;
@@ -135,9 +122,6 @@ namespace MissionPlanner.GCSViews
         private PointLatLngAlt mouseposdisplay = new PointLatLngAlt(0, 0);
         private WPOverlay wpOverlay;
         private WPOverlay2 wpOverlay2;
-        private bool polygongridmode;
-        private MissionPlanner.Controls.Icon.Polygon polyicon = new MissionPlanner.Controls.Icon.Polygon();
-        private MissionPlanner.Controls.Icon.Zoom zoomicon = new MissionPlanner.Controls.Icon.Zoom();
         private ComponentResourceManager rm = new ComponentResourceManager(typeof(FlightPlanner));
         private int selectedrow;
         private bool sethome;
@@ -171,10 +155,12 @@ namespace MissionPlanner.GCSViews
             MainMap.OnMarkerEnter += MainMap_OnMarkerEnter;
             MainMap.OnMarkerLeave += MainMap_OnMarkerLeave;
 
+            // the polygon being drawn, under what is drawn on the map after it
+            InitPolygonDrawing();
+
 #if !LIB
             // the terrain profile along the foot of the map, drawn over it after the map's own painting
             terrainProfile = new TerrainProfilePanel(MainMap);
-            MainMap.OverlayPanel = terrainProfile;
             MainMap.Paint += (s, e) => terrainProfile.Paint(e.Graphics);
 
             // the connected vehicle's fence circle, drawn by timer1 while the vehicle will hold to it
@@ -183,10 +169,13 @@ namespace MissionPlanner.GCSViews
 
             // the fixed wing autoland sequences' landing boxes, handles and panel
             InitAutoland();
-
-            // Insert Wp > Dynamic placement
-            InitDynamicPlacement();
 #endif
+
+            // the distances, the zoom and the tools, drawn on the map over all of these
+            InitMapOverlay();
+
+            // the table of waypoints, and the bar between it and the map
+            InitPlanSplit();
 
             MainMap.MapScaleInfoEnabled = false;
             MainMap.ScalePen = new Pen(Color.Red);
@@ -285,6 +274,7 @@ namespace MissionPlanner.GCSViews
             Check.HeaderCell = checkHeader;
             Check.HeaderText = checkHeaderText;
             Check.ToolTipText = checkHeaderTip;
+            InitTable();
             Commands.CurrentCellDirtyStateChanged += Commands_CurrentCellDirtyStateChanged;
             Commands.CellValueChanged += Commands_CellValueChanged;
 
@@ -305,10 +295,7 @@ namespace MissionPlanner.GCSViews
             geofencepolygon.Fill = Brushes.Transparent;
 
             //setup drawnpolgon
-            List<PointLatLng> polygonPoints2 = new List<PointLatLng>();
-            drawnpolygon = new GMapPolygon(polygonPoints2, "drawnpoly");
-            drawnpolygon.Stroke = new Pen(Color.Red, 2);
-            drawnpolygon.Fill = Brushes.Transparent;
+            drawnpolygon = NewPolygon();
 
             /*
             var timer = new System.Timers.Timer();
@@ -338,11 +325,13 @@ namespace MissionPlanner.GCSViews
 
         public void Activate()
         {
-            timer1.Start();
+            Activate(true);
+        }
 
-            // Initialize center on MAV button state
-            bool hasLocation = MainV2.comPort.MAV.cs.lat != 0 || MainV2.comPort.MAV.cs.lng != 0;
-            BUT_center_on_mav.Enabled = hasLocation;
+        // where the DATA map is only as the screen opens, not for another plan on it
+        private void Activate(bool opening)
+        {
+            timer1.Start();
 
             // Sync map position and zoom from DATA tab
             try
@@ -350,11 +339,11 @@ namespace MissionPlanner.GCSViews
                 var lat = Settings.Instance.GetDouble("maplast_lat", 0);
                 var lng = Settings.Instance.GetDouble("maplast_lng", 0);
                 var zoom = Settings.Instance.GetDouble("maplast_zoom", 0);
-                if (lat != 0 || lng != 0)
+                if (opening && (lat != 0 || lng != 0))
                 {
                     MainMap.Position = new PointLatLng(lat, lng);
                 }
-                if (zoom >= MainMap.MinZoom && zoom <= MainMap.MaxZoom)
+                if (opening && zoom >= MainMap.MinZoom && zoom <= MainMap.MaxZoom)
                 {
                     MainMap.Zoom = zoom;
                 }
@@ -380,23 +369,6 @@ namespace MissionPlanner.GCSViews
                 }
             }
 
-            // hide altmode if old copter version
-            if (MainV2.comPort.BaseStream != null && MainV2.comPort.BaseStream.IsOpen && MainV2.comPort.MAV.cs.firmware == Firmwares.ArduCopter2 &&
-                MainV2.comPort.MAV.cs.version < new Version(3, 3))
-            {
-                CMB_altmode.Visible = false;
-            }
-            else
-            {
-                CMB_altmode.Visible = true;
-            }
-
-            // hide spline wp options if not arducopter
-            if (MainV2.comPort.MAV.cs.firmware == Firmwares.ArduCopter2)
-                CHK_splinedefault.Visible = true;
-            else
-                CHK_splinedefault.Visible = false;
-
             chk_usemavftp.Checked = Settings.Instance.GetBoolean("UseMissionMAVFTP", false);
 
             updateHome();
@@ -406,6 +378,7 @@ namespace MissionPlanner.GCSViews
             updateCMDParams();
 
             updateDisplayView();
+            RememberVehicle();
 
             try
             {
@@ -436,13 +409,15 @@ namespace MissionPlanner.GCSViews
         [KeyboardShortcut(Keys.Control | Keys.Z, "Undo the last change to the plan")]
         private void ShortcutUndo()
         {
-            if (history.Count > 0)
-            {
-                int no = history.Count - 1;
-                var pop = history[no];
-                history.RemoveAt(no);
-                WPtoScreen(pop);
-            }
+            Undo();
+        }
+
+        // taken with nothing to redo too: the main window's Ctrl+Y has the autopilot save its parameters
+        [KeyboardShortcut(Keys.Control | Keys.Y, "Redo the last change undone")]
+        [KeyboardShortcut(Keys.Control | Keys.Shift | Keys.Z, "Redo the last change undone")]
+        private void ShortcutRedo()
+        {
+            Redo();
         }
 
         [KeyboardShortcut(Keys.Control | Keys.O, "Load a mission file")]
@@ -491,7 +466,7 @@ namespace MissionPlanner.GCSViews
         [KeyboardShortcut(Keys.Control | Keys.Shift | Keys.W, "Write the mission to the vehicle")]
         private bool ShortcutWrite()
         {
-            BUT_write_Click(this, EventArgs.Empty);
+            WritePlan();
             return false;
         }
 
@@ -654,7 +629,7 @@ namespace MissionPlanner.GCSViews
 
             if (sethome)
             {
-                sethome = false;
+                PickHome(false);
                 callMeDrag("H", lat, lng, alt);
                 return;
             }
@@ -671,7 +646,7 @@ namespace MissionPlanner.GCSViews
             {
                 Commands.Rows[selectedrow].Cells[Command.Index].Value =
                     MAVLink.MAV_CMD.FENCE_CIRCLE_EXCLUSION.ToString();
-                Commands.Rows[selectedrow].Cells[Param1.Index].Value = 5;
+                Commands.Rows[selectedrow].Cells[Param1.Index].Value = FenceCircleRadius();
                 ChangeColumnHeader(MAVLink.MAV_CMD.FENCE_CIRCLE_EXCLUSION.ToString());
             }
             else if (splinemode)
@@ -711,20 +686,7 @@ namespace MissionPlanner.GCSViews
                 }
             }
 
-            IProgressReporterDialogue frmProgressReporter = new ProgressReporterDialogue
-            {
-                StartPosition = FormStartPosition.CenterScreen,
-                Text = "Receiving WP's"
-            };
-
-            frmProgressReporter.DoWork += getWPs;
-            frmProgressReporter.UpdateProgressAndStatus(-1, "Receiving WP's");
-
-            ThemeManager.ApplyThemeTo(frmProgressReporter);
-
-            frmProgressReporter.RunBackgroundOperationAsync();
-
-            frmProgressReporter.Dispose();
+            Transfer(false, getWPs);
         }
 
         /// <summary>
@@ -734,7 +696,8 @@ namespace MissionPlanner.GCSViews
         /// <param name="e"></param>
         public void BUT_write_Click(object sender, EventArgs e)
         {
-            if ((altmode) CMB_altmode.SelectedValue == altmode.Absolute)
+            // a fence has no altitudes
+            if ((altmode) CMB_altmode.SelectedValue == altmode.Absolute && shownPlan != MAVLink.MAV_MISSION_TYPE.FENCE)
             {
                 if ((int) DialogResult.No ==
                     CustomMessageBox.Show("Absolute Alt is selected are you sure?", "Alt Mode",
@@ -799,21 +762,7 @@ namespace MissionPlanner.GCSViews
                     return;
             }
 
-            IProgressReporterDialogue frmProgressReporter = new ProgressReporterDialogue
-            {
-                StartPosition = FormStartPosition.CenterScreen,
-                Text = "Sending WP's"
-            };
-
-            frmProgressReporter.DoWork += saveWPs;
-
-            frmProgressReporter.UpdateProgressAndStatus(-1, "Sending WP's");
-
-            ThemeManager.ApplyThemeTo(frmProgressReporter);
-
-            frmProgressReporter.RunBackgroundOperationAsync();
-
-            frmProgressReporter.Dispose();
+            Transfer(true, saveWPs);
 
             MainMap.Focus();
         }
@@ -836,7 +785,7 @@ namespace MissionPlanner.GCSViews
             if (pointno == "H")
             {
                 // auto update home alt
-                updateUndoBuffer(true);
+                RememberHome();
                 TXT_homealt.Text = (srtm.getAltitude(lat, lng).alt * CurrentState.multiplieralt).ToString("0.00");
 
                 TXT_homelat.Text = lat.ToString();
@@ -918,6 +867,9 @@ namespace MissionPlanner.GCSViews
                 {
                     mav_mission.download(MainV2.comPort, MainV2.comPort.MAV.sysid, MainV2.comPort.MAV.compid,
                         MAVLink.MAV_MISSION_TYPE.FENCE).AwaitSync();
+                    // asked for on the menu, not as it connects
+                    if (sender != null)
+                        keptPlans.Remove(MAVLink.MAV_MISSION_TYPE.FENCE);
                 }
                 catch
                 {
@@ -1004,6 +956,9 @@ namespace MissionPlanner.GCSViews
 
                 mav_mission.download(MainV2.comPort, MainV2.comPort.MAV.sysid, MainV2.comPort.MAV.compid,
                     MAVLink.MAV_MISSION_TYPE.RALLY).AwaitSync();
+                // asked for on the menu, not as it connects
+                if (sender != null)
+                    keptPlans.Remove(MAVLink.MAV_MISSION_TYPE.RALLY);
                 return;
             }
 
@@ -1083,50 +1038,12 @@ namespace MissionPlanner.GCSViews
 
                 writeKML();
 
-                MainMap.ZoomAndCenterMarkers("WPOverlay");
+                ZoomToOverlay("WPOverlay");
         }
             catch (Exception ex)
             {
                 CustomMessageBox.Show("Can't open file! " + ex);
             }
-        }
-
-        public void redrawPolygonSurvey(List<PointLatLngAlt> list)
-        {
-            drawnpolygon.Points.Clear();
-            drawnpolygonsoverlay.Clear();
-
-            int tag = 0;
-            list.ForEach(x =>
-            {
-                tag++;
-                drawnpolygon.Points.Add(x);
-                addpolygonmarkergrid(tag.ToString(), x.Lng, x.Lat, 0);
-            });
-
-            drawnpolygonsoverlay.Polygons.Add(drawnpolygon);
-            MainMap.UpdatePolygonLocalPosition(drawnpolygon);
-
-            {
-                foreach (var pointLatLngAlt in drawnpolygon.Points.CloseLoop().PrevNowNext())
-                {
-                    var now = pointLatLngAlt.Item2;
-                    var next = pointLatLngAlt.Item3;
-
-                    if (now == null || next == null)
-                        continue;
-
-                    var p1 = MainMap.FromLatLngToLocal(now);
-                    var p2 = MainMap.FromLatLngToLocal(next);
-                    var mid = new PointLatLngAlt(MainMap.FromLocalToLatLng((int)((p1.X + p2.X) / 2), (int)((p1.Y + p2.Y) / 2)));
-
-                    var pnt = new GMapMarkerPlus(mid);
-                    pnt.Tag = new midline() {now = now, next = next};
-                    drawnpolygonsoverlay.Markers.Add(pnt);
-                }
-            }
-
-            MainMap.Invalidate();
         }
 
 
@@ -1301,6 +1218,9 @@ namespace MissionPlanner.GCSViews
             if (checkHeader == null || tickingAllRows)
                 return;
             checkHeader.SetChecked(AllRowsChecked());
+            // writeKML does as many are added at once
+            if (!quickadd)
+                UpdateVerifyHeightButton();
         }
 
         /// <summary>
@@ -1420,8 +1340,9 @@ namespace MissionPlanner.GCSViews
             Commands.EndEdit();
             writeKML();
 
-            // the status line says what the click did, whether or not the box below shows
+            // said beside the button for a moment, whether or not the box below shows
             lbl_status.Text = string.Format(Strings.VerifyHeightUpdated, changed);
+            toolTip1.Show(lbl_status.Text, BUT_verifyheight, 0, BUT_verifyheight.Height + 2, 3000);
 
             if (noTerrain > 0 || noPosition > 0)
             {
@@ -1443,47 +1364,19 @@ namespace MissionPlanner.GCSViews
                     // get current command list
                     var currentlist = GetCommandList();
 
-                    Locationwp home = new Locationwp();
-                    try
-                    {
-                        home.id = (ushort)MAVLink.MAV_CMD.WAYPOINT;
-
-                        if (MainV2.comPort.MAV.cs.HomeLocation.Lat != 0 && MainV2.comPort.MAV.cs.HomeLocation.Lng != 0)
-                        {
-                            home.lat = MainV2.comPort.MAV.cs.HomeLocation.Lat;
-                            home.lng = MainV2.comPort.MAV.cs.HomeLocation.Lng;
-                            home.alt = (float)MainV2.comPort.MAV.cs.HomeLocation.Alt;
-                        }
-                        else
-                        {
-                            home.lat = MainV2.comPort.MAV.cs.PlannedHomeLocation.Lat;
-                            home.lng = MainV2.comPort.MAV.cs.PlannedHomeLocation.Lng;
-                            home.alt = (float)MainV2.comPort.MAV.cs.PlannedHomeLocation.Alt;
-                        }
-                    }
-                    catch { }
-
                     // remove the current blank row that has not been populated yet
                     if (!noBlankRow)
                     {
                         currentlist.RemoveAt(selectedrow);
                     }
-                    currentlist.Insert(0, home);
                     // add history
-                    history.Add(currentlist);
+                    AddStep(new PlanStep {Items = currentlist});
                 }
             }
             catch (Exception ex)
             {
                 CustomMessageBox.Show("A invalid entry has been detected\n" + ex.Message, Strings.ERROR);
             }
-
-            // remove more than 40 revisions
-            if (history.Count > 40)
-            {
-                history.RemoveRange(0, history.Count - 40);
-            }
-
         }
 
         /// <summary>
@@ -1653,38 +1546,14 @@ namespace MissionPlanner.GCSViews
                     coords1.Alt = altdata.alt * CurrentState.multiplieralt;
                     coords1.AltSource = altdata.altsource;
                     coords1.AltUnit = CurrentState.AltUnit;
+                    mapOverlay.Repaint();
                 });
             });
 
             try
             {
-                PointLatLng last;
-
-                if (pointlist.Count == 0 || pointlist[pointlist.Count - 1] == null)
-                    return;
-
-                last = pointlist[pointlist.Count - 1];
-
-                double lastdist = MainMap.MapProvider.Projection.GetDistance(last, currentMarker.Position);
-
-                double lastbearing = 0;
-
-                if (pointlist.Count > 0)
-                {
-                    lastbearing = MainMap.MapProvider.Projection.GetBearing(last, currentMarker.Position);
-                }
-
-                lbl_prevdist.Text = rm.GetString("lbl_prevdist.Text") + ": " + FormatDistance(lastdist, true) +
-                                    " AZ: " +
-                                    lastbearing.ToString("0");
-
-                // 0 is home
-                if (pointlist[0] != null)
-                {
-                    double homedist = MainMap.MapProvider.Projection.GetDistance(currentMarker.Position, pointlist[0]);
-
-                    lbl_homedist.Text = rm.GetString("lbl_homedist.Text") + ": " + FormatDistance(homedist, true);
-                }
+                MeasureToPointer();
+                mapOverlay.Repaint();
             }
             catch (Exception ex)
             {
@@ -1700,20 +1569,20 @@ namespace MissionPlanner.GCSViews
         {
             BUT_verifyheight.Visible = MainV2.DisplayConfiguration.displayCheckHeightBox &&
                                        !(cmb_missiontype.SelectedValue is MAVLink.MAV_MISSION_TYPE type &&
-                                         type == MAVLink.MAV_MISSION_TYPE.FENCE);
+                                         type == MAVLink.MAV_MISSION_TYPE.FENCE) &&
+                                       // which are the ones it is for
+                                       Commands.Rows.Cast<DataGridViewRow>().Any(a => true.Equals(a.Cells[Check.Index].Value));
         }
 
         public void updateDisplayView()
         {
-            rallyPointsToolStripMenuItem.Visible = MainV2.DisplayConfiguration.displayRallyPointsMenu;
-            geoFenceToolStripMenuItem.Visible = MainV2.DisplayConfiguration.displayGeoFenceMenu;
+            ShowOldFence();
+            pOIToolStripMenuItem.Visible = MainV2.DisplayConfiguration.displayPoiMenu;
             createSplineCircleToolStripMenuItem.Visible = MainV2.DisplayConfiguration.displaySplineCircleAutoWp;
             textToolStripMenuItem.Visible = MainV2.DisplayConfiguration.displayTextAutoWp;
             createCircleSurveyToolStripMenuItem.Visible = MainV2.DisplayConfiguration.displayCircleSurveyAutoWp;
-            pOIToolStripMenuItem.Visible = MainV2.DisplayConfiguration.displayPoiMenu;
             trackerHomeToolStripMenuItem.Visible = MainV2.DisplayConfiguration.displayTrackerHomeMenu;
-            CHK_verifyheight.Visible = MainV2.DisplayConfiguration.displayCheckHeightBox;
-            UpdateVerifyHeightButton();
+            ShowSettings();
 
             //hide dynamically generated toolstrip items in the auto WP dropdown (these do not have name objects populated)
             foreach (ToolStripItem item in autoWPToolStripMenuItem.DropDownItems)
@@ -1782,6 +1651,7 @@ namespace MissionPlanner.GCSViews
                 return;
 
             updateRowNumbers();
+            UpdateVerifyHeightButton();
 
             PointLatLngAlt home = new PointLatLngAlt();
             if (TXT_homealt.Text != "" && TXT_homelat.Text != "" && TXT_homelng.Text != "")
@@ -1858,13 +1728,6 @@ namespace MissionPlanner.GCSViews
 
                     activeOverlay.ForceUpdate();
 
-                    lbl_distance.Text = rm.GetString("lbl_distance.Text") + ": " +
-                                        FormatDistance((
-                                            activeOverlay.Routes.SelectMany(a => a.Points)
-                                                .Select(a => (PointLatLngAlt) a)
-                                                .Aggregate(0.0, (d, p1, p2) => d + p1.GetDistance(p2))
-                                        ) / 1000.0, false);
-
                     setgradanddistandaz(activePointlist, home);
 
                     if (activePointlist.Count <= 1)
@@ -1879,6 +1742,7 @@ namespace MissionPlanner.GCSViews
                     }
 
                     pointlist = activePointlist;
+                    MeasureMission(home, commandlist, loiterrad);
 
                     if (!useV2)
                     {
@@ -1915,12 +1779,14 @@ namespace MissionPlanner.GCSViews
                         fenceoverlay.overlay.Id = "fence";
                         try
                         {
-                            // the vehicle's fence follows the vehicle's home, which can differ from the planned home
+                            // the one planned here, or the vehicle's, which follows the vehicle's home: that can differ
+                            // from the planned one
+                            var planned = ChangedPlan(MAVLink.MAV_MISSION_TYPE.FENCE);
                             var vehiclehome = MainV2.comPort.MAV.cs.HomeLocation;
                             fenceoverlay.CreateOverlay(PointLatLngAlt.Zero,
-                                MainV2.comPort.MAV.fencepoints.Values.Select(a => (Locationwp) a).ToList(), 0, 0,
-                                CurrentState.multiplieralt,
-                                vehiclehome != null && (vehiclehome.Lat != 0 || vehiclehome.Lng != 0) ? vehiclehome : home);
+                                planned ?? VehiclesItems(MAVLink.MAV_MISSION_TYPE.FENCE), 0, 0, CurrentState.multiplieralt,
+                                planned == null && vehiclehome != null && (vehiclehome.Lat != 0 || vehiclehome.Lng != 0)
+                                    ? vehiclehome : home);
                         }
                         catch
                         {
@@ -2032,6 +1898,8 @@ namespace MissionPlanner.GCSViews
                 UpdateTerrainProfile();
                 RefreshAutolands();
 #endif
+                RefreshFencePolygons();
+                AskToNoteChange();
             }
             catch (FormatException ex)
             {
@@ -2042,7 +1910,7 @@ namespace MissionPlanner.GCSViews
 #if !LIB
         /// <summary>
         /// Hands the terrain profile the plan as it stands. The grid holds the items of the type the dropdown is
-        /// editing; mission or rally points it doesn't hold come from the vehicle's copy while connected. Those copies
+        /// editing; those it doesn't hold are as they were left, or come from the vehicle's copy while connected. Those copies
         /// outlive a disconnect, and a vehicle that has gone mustn't have its fence flag points offline, so offline
         /// there are none. The fence items give the polygon fence, the vehicle's parameters the ceiling, floor and
         /// circle, and its SYS_STATUS whether the fence is on. Called after each edit and on the page's timer, which
@@ -2083,15 +1951,15 @@ namespace MissionPlanner.GCSViews
 
             // on ArduPilot the vehicle's mission starts with home, which the grid doesn't show either
             int skipHome = mav.apname == MAVLink.MAV_AUTOPILOT.ARDUPILOTMEGA ? 1 : 0;
-            var mission = type == MAVLink.MAV_MISSION_TYPE.MISSION ? grid
-                : !connected ? none
-                : mav.wps.OrderBy(a => a.Key).Skip(skipHome).Select(a => (Locationwp) a.Value).ToList();
-            var rally = type == MAVLink.MAV_MISSION_TYPE.RALLY ? grid
-                : !connected ? none
-                : mav.rallypoints.OrderBy(a => a.Key).Select(a => (Locationwp) a.Value).ToList();
-            var fenceItems = type == MAVLink.MAV_MISSION_TYPE.FENCE ? grid
-                : !connected ? none
-                : mav.fencepoints.OrderBy(a => a.Key).Select(a => (Locationwp) a.Value).ToList();
+            List<Locationwp> PlanOf(MAVLink.MAV_MISSION_TYPE other, int skip)
+            {
+                return type == other ? grid
+                    : ChangedPlan(other) ?? (connected ? VehiclesItems(other).Skip(skip).ToList() : none);
+            }
+
+            var mission = PlanOf(MAVLink.MAV_MISSION_TYPE.MISSION, skipHome);
+            var rally = PlanOf(MAVLink.MAV_MISSION_TYPE.RALLY, 0);
+            var fenceItems = PlanOf(MAVLink.MAV_MISSION_TYPE.FENCE, 0);
 
             var areas = MissionFence.AreasOf(fenceItems);
             var fence = connected
@@ -2367,31 +2235,6 @@ namespace MissionPlanner.GCSViews
             }
         }
 
-        private void addpolygonmarkergrid(string tag, double lng, double lat, int alt)
-        {
-            try
-            {
-                PointLatLng point = new PointLatLng(lat, lng);
-                GMarkerGoogle m = new GMarkerGoogle(point, GMarkerGoogleType.red);
-                m.ToolTipMode = MarkerTooltipMode.Never;
-                m.ToolTipText = "grid" + tag;
-                m.Tag = "grid" + tag;
-
-                //MissionPlanner.GMapMarkerRectWPRad mBorders = new MissionPlanner.GMapMarkerRectWPRad(point, (int)float.Parse(TXT_WPRad.Text), MainMap);
-                GMapMarkerRect mBorders = new GMapMarkerRect(point);
-                {
-                    mBorders.InnerMarker = m;
-                }
-
-                drawnpolygonsoverlay.Markers.Add(m);
-                drawnpolygonsoverlay.Markers.Add(mBorders);
-            }
-            catch (Exception ex)
-            {
-                log.Info(ex.ToString());
-            }
-        }
-
         public void addPolygonPointToolStripMenuItem_Click(object sender, EventArgs e)
         {
             if (polygongridmode == false)
@@ -2400,40 +2243,17 @@ namespace MissionPlanner.GCSViews
                 return;
             }
 
-            List<PointLatLng> polygonPoints = new List<PointLatLng>();
-            if (drawnpolygonsoverlay.Polygons.Count == 0)
-            {
-                drawnpolygon.Points.Clear();
-                drawnpolygonsoverlay.Polygons.Add(drawnpolygon);
-            }
-
-            drawnpolygon.Fill = Brushes.Transparent;
-
             // remove full loop is exists
             if (drawnpolygon.Points.Count > 1 &&
                 drawnpolygon.Points[0] == drawnpolygon.Points[drawnpolygon.Points.Count - 1])
                 drawnpolygon.Points.RemoveAt(drawnpolygon.Points.Count - 1); // unmake a full loop
 
             drawnpolygon.Points.Add(new PointLatLng(MouseDownStart.Lat, MouseDownStart.Lng));
+            undoneCorners.Clear();
 
             redrawPolygonSurvey(drawnpolygon.Points.Select(a => new PointLatLngAlt(a)).ToList());
 
             MainMap.Invalidate();
-        }
-
-        public void areaToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            double aream2 = Math.Abs((double) calcpolygonarea(drawnpolygon.Points));
-
-            double areaa = aream2 * 0.000247105;
-
-            double areaha = aream2 * 1e-4;
-
-            double areasqf = aream2 * 10.7639;
-
-            CustomMessageBox.Show(
-                "Area: " + aream2.ToString("0") + " m2\n\t" + areaa.ToString("0.00") + " Acre\n\t" +
-                areaha.ToString("0.00") + " Hectare\n\t" + areasqf.ToString("0") + " sqf", "Area");
         }
 
         /// <summary>
@@ -2537,7 +2357,7 @@ namespace MissionPlanner.GCSViews
 
                             writeKML();
 
-                            MainMap.ZoomAndCenterMarkers("WPOverlay");
+                            ZoomToOverlay("WPOverlay");
                         }
                         else
                         {
@@ -2628,73 +2448,9 @@ namespace MissionPlanner.GCSViews
                     return;
             }
 
-            IProgressReporterDialogue frmProgressReporter = new ProgressReporterDialogue
-            {
-                StartPosition = FormStartPosition.CenterScreen,
-                Text = "Sending WP's"
-            };
-
-            frmProgressReporter.DoWork += saveWPsFast;
-
-            frmProgressReporter.UpdateProgressAndStatus(-1, "Sending WP's");
-
-            ThemeManager.ApplyThemeTo(frmProgressReporter);
-
-            frmProgressReporter.RunBackgroundOperationAsync();
-
-            frmProgressReporter.Dispose();
+            Transfer(true, saveWPsFast);
 
             MainMap.Focus();
-        }
-
-        private double calcpolygonarea(List<PointLatLng> polygon)
-        {
-            // should be a closed polygon
-            // coords are in lat long
-            // need utm to calc area
-
-            if (polygon.Count == 0)
-            {
-                CustomMessageBox.Show("Please define a polygon!");
-                return 0;
-            }
-
-            // close the polygon
-            if (polygon[0] != polygon[polygon.Count - 1])
-                polygon.Add(polygon[0]); // make a full loop
-
-            CoordinateTransformationFactory ctfac = new CoordinateTransformationFactory();
-
-            IGeographicCoordinateSystem wgs84 = GeographicCoordinateSystem.WGS84;
-
-            int utmzone = (int) ((polygon[0].Lng - -186.0) / 6.0);
-
-            IProjectedCoordinateSystem utm = ProjectedCoordinateSystem.WGS84_UTM(utmzone,
-                polygon[0].Lat < 0 ? false : true);
-
-            ICoordinateTransformation trans = ctfac.CreateFromCoordinateSystems(wgs84, utm);
-
-            double prod1 = 0;
-            double prod2 = 0;
-
-            for (int a = 0; a < (polygon.Count - 1); a++)
-            {
-                double[] pll1 = {polygon[a].Lng, polygon[a].Lat};
-                double[] pll2 = {polygon[a + 1].Lng, polygon[a + 1].Lat};
-
-                double[] p1 = trans.MathTransform.Transform(pll1);
-                double[] p2 = trans.MathTransform.Transform(pll2);
-
-                prod1 += p1[0] * p2[1];
-                prod2 += p1[1] * p2[0];
-            }
-
-            double answer = (prod1 - prod2) / 2;
-
-            if (polygon[0] == polygon[polygon.Count - 1])
-                polygon.RemoveAt(polygon.Count - 1); // unmake a full loop
-
-            return answer;
         }
 
         private void ChangeColumnHeader(string command)
@@ -2727,6 +2483,10 @@ namespace MissionPlanner.GCSViews
 
         public void clearMissionToolStripMenuItem_Click(object sender, EventArgs e)
         {
+            // for Undo to bring them back
+            if (Commands.Rows.Count > 0)
+                updateUndoBuffer(true);
+
             quickadd = true;
 
             // mono fix
@@ -2738,22 +2498,10 @@ namespace MissionPlanner.GCSViews
             {
             }
 
-            Commands.Rows.Clear();
+            ClearRows();
 
             selectedrow = 0;
             quickadd = false;
-            writeKML();
-        }
-
-        public void clearPolygonToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            polygongridmode = false;
-            if (drawnpolygon == null)
-                return;
-            drawnpolygon.Points.Clear();
-            drawnpolygonsoverlay.Markers.Clear();
-            MainMap.Invalidate();
-
             writeKML();
         }
 
@@ -2771,6 +2519,7 @@ namespace MissionPlanner.GCSViews
 
             rallypointoverlay.Markers.Clear();
             MainV2.comPort.MAV.rallypoints.Clear();
+            keptPlans.Remove(MAVLink.MAV_MISSION_TYPE.RALLY);
         }
 
         public void clearToolStripMenuItem_Click(object sender, EventArgs e)
@@ -2812,9 +2561,10 @@ namespace MissionPlanner.GCSViews
             }
 
             // clear all
-            drawnpolygonsoverlay.Polygons.Clear();
-            drawnpolygonsoverlay.Markers.Clear();
+            foreach (var polygon in drawnpolygonsoverlay.Polygons.ToList())
+                RemovePolygon(polygon);
             geofenceoverlay.Polygons.Clear();
+            geofenceoverlay.Markers.Clear();
             geofencepolygon.Points.Clear();
         }
 
@@ -2833,11 +2583,11 @@ namespace MissionPlanner.GCSViews
 
         public void Cmb_missiontype_SelectedIndexChanged(object sender, EventArgs e)
         {
-            // switch the mavcmd list and init
-            Activate();
+            var type = (MAVLink.MAV_MISSION_TYPE) cmb_missiontype.SelectedValue;
+            PutAwayPlan(type);
 
-            // fence items have no altitude to verify
-            UpdateVerifyHeightButton();
+            // switch the mavcmd list and init
+            Activate(false);
 
             var wp = MainMap.Overlays.Where(a => a.Id == "WPOverlay");
             var fence = MainMap.Overlays.Where(a => a.Id == "fence");
@@ -2848,26 +2598,26 @@ namespace MissionPlanner.GCSViews
             if (rally.Count() > 0) MainMap.Overlays.Remove(rally.First());
 
             // update the displayed items
-            if ((MAVLink.MAV_MISSION_TYPE) cmb_missiontype.SelectedValue == MAVLink.MAV_MISSION_TYPE.RALLY)
-            {
-                BUT_Add.Visible = false;
-                processToScreen(MainV2.comPort.MAV.rallypoints.Select(a => (Locationwp) a.Value).ToList());
+            BUT_Add.Visible = type == MAVLink.MAV_MISSION_TYPE.MISSION;
+            ShowPlan(type);
 
-            }
-            else if ((MAVLink.MAV_MISSION_TYPE) cmb_missiontype.SelectedValue == MAVLink.MAV_MISSION_TYPE.FENCE)
-            {
-                BUT_Add.Visible = false;
-                processToScreen(MainV2.comPort.MAV.fencepoints.Select(a => (Locationwp) a.Value).ToList());
+            // the headings of its row's command, or of what it has most: not the last plan's
+            var row = Commands.CurrentRow ?? Commands.Rows.Cast<DataGridViewRow>().FirstOrDefault();
+            var command = row?.Cells[Command.Index].Value?.ToString();
+            if (command == null || !cmdParamNames.ContainsKey(command))
+                command = (type == MAVLink.MAV_MISSION_TYPE.FENCE ? MAVLink.MAV_CMD.FENCE_CIRCLE_EXCLUSION
+                    : type == MAVLink.MAV_MISSION_TYPE.RALLY ? MAVLink.MAV_CMD.RALLY_POINT
+                    : MAVLink.MAV_CMD.WAYPOINT).ToString();
+            ChangeColumnHeader(command);
 
-                Common.MessageShowAgain("FlightPlan Fence", "Please use the Polygon drawing tool to draw " +
-                                                            "Inclusion and Exclusion areas (round circle to the left)," +
-                                                            " once drawn use the same icon to convert it to a inclusion " +
-                                                            "or exclusion fence");
-            }
-            else
+            // how to begin one, where there is nothing yet
+            if (type == MAVLink.MAV_MISSION_TYPE.FENCE && Commands.Rows.Count == 0 && drawnpolygonsoverlay.Polygons.Count == 0)
             {
-                BUT_Add.Visible = true;
-                processToScreen(MainV2.comPort.MAV.wps.Select(a => (Locationwp) a.Value).ToList());
+                Common.MessageShowAgain("Fence",
+                    "Draw or load a polygon with the round polygon button at the left of the map, then choose Fence " +
+                    "Inclusion (stay inside it) or Fence Exclusion (stay out of it) in its box. A click on a polygon's " +
+                    "outline opens its box again.\n\nA click anywhere else on the map adds a circle to stay out of, as " +
+                    "large as the WP Radius.", tag: "FlightPlan Fence Polygons");
             }
 
             writeKML();
@@ -3042,9 +2792,6 @@ namespace MissionPlanner.GCSViews
             try
             {
                 selectedrow = e.RowIndex;
-#if !LIB
-                AutolandRowEntered(e.RowIndex);
-#endif
                 string option = Commands[Command.Index, selectedrow].EditedFormattedValue.ToString();
                 string cmd;
                 try
@@ -3341,14 +3088,9 @@ namespace MissionPlanner.GCSViews
 
         public void contextMenuStrip1_Opening(object sender, CancelEventArgs e)
         {
-#if !LIB
-            // a right click on the autoland button opens its own menu
-            if (autolandIcon.Rectangle.Contains(MainMap.PointToClient(Control.MousePosition)))
-            {
-                e.Cancel = true;
+            if (!polygongridmode && PoiMenu.ShowInstead(MainMap, poioverlay, e))
                 return;
-            }
-#endif
+
             if (CurentRectMarker == null && CurrentRallyPt == null && groupmarkers.Count == 0)
             {
                 deleteWPToolStripMenuItem.Enabled = false;
@@ -3358,25 +3100,44 @@ namespace MissionPlanner.GCSViews
                 deleteWPToolStripMenuItem.Enabled = true;
             }
 
-            if (MainV2.comPort != null && MainV2.comPort.MAV != null)
-            {
-                if ((MainV2.comPort.MAV.cs.capabilities & (int) MAVLink.MAV_PROTOCOL_CAPABILITY.MISSION_FENCE) > 0)
-                {
-                    geoFenceToolStripMenuItem.Visible = false;
-                    rallyPointsToolStripMenuItem.Visible = false;
-                }
-                else
-                {
-                    geoFenceToolStripMenuItem.Visible = true;
-                    rallyPointsToolStripMenuItem.Visible = true;
-                }
-            }
+            ShowOldFence();
 
-            fenceHomeCircleToolStripMenuItem.Visible =
-                cmb_missiontype.SelectedValue is MAVLink.MAV_MISSION_TYPE type &&
-                type == MAVLink.MAV_MISSION_TYPE.FENCE;
+            ArrangeInsertMenu();
 
             isMouseClickOffMenu = false; // Just incase
+        }
+
+        /// <summary>
+        /// Has the Insert menu for what is being planned: a mission's items, or what a click on the map adds to a fence or
+        /// the rally points.
+        /// </summary>
+        private void ArrangeInsertMenu()
+        {
+            // Not in the designer: the plugins look for it in the menu itself, to add theirs to it as they load.
+            if (autoWPToolStripMenuItem.Owner == contextMenuStrip1)
+                insertWpToolStripMenuItem.DropDownItems.Add(autoWPToolStripMenuItem);
+
+            bool mission = PlansMission, fence = shownPlan == MAVLink.MAV_MISSION_TYPE.FENCE;
+            foreach (ToolStripItem item in insertWpToolStripMenuItem.DropDownItems)
+                item.Visible = mission;
+            fenceHomeCircleToolStripMenuItem.Visible = fence;
+            if (fenceReturnItem == null)
+            {
+                fenceReturnItem = new ToolStripMenuItem("", null, (s, e) => SetFenceReturn(MouseDownStart));
+                insertWpToolStripMenuItem.DropDownItems.Add(fenceReturnItem);
+            }
+
+            fenceReturnItem.Visible = fence;
+            fenceReturnItem.Text = FenceReturnRow() == null ? "Return Point Here" : "Move Return Point Here";
+            setROIToolStripMenuItem.Visible = mission;
+
+            var here = fence ? "Fence Circle" : "Rally Point";
+            insertWaypointToolStripMenuItem.Visible = currentPositionToolStripMenuItem.Visible = true;
+            insertWaypointToolStripMenuItem.Text = mission ? rm.GetString("insertWaypointToolStripMenuItem.Text") : here + " Here";
+            currentPositionToolStripMenuItem.Text = mission
+                ? rm.GetString("currentPositionToolStripMenuItem.Text") : here + " at Vehicle";
+            var vehicle = MainV2.comPort?.MAV?.cs;
+            currentPositionToolStripMenuItem.Enabled = vehicle != null && (vehicle.lat != 0 || vehicle.lng != 0);
         }
 
         public void fenceHomeCircleToolStripMenuItem_Click(object sender, EventArgs e)
@@ -3398,27 +3159,8 @@ namespace MissionPlanner.GCSViews
             }
 
             // centred on home, so lat/lng are not used
+            updateUndoBuffer(true);
             AddCommand(MAVLink.MAV_CMD.FENCE_HOME_CIRCLE_INCLUSION, radius, 0, 0, 0, 0, 0, 0);
-        }
-
-        public void ContextMenuStripPoly_Opening(object sender, CancelEventArgs e)
-        {
-            // update the displayed items
-            if ((MAVLink.MAV_MISSION_TYPE) cmb_missiontype.SelectedValue == MAVLink.MAV_MISSION_TYPE.RALLY)
-            {
-                fenceInclusionToolStripMenuItem.Visible = false;
-                fenceExclusionToolStripMenuItem.Visible = false;
-            }
-            else if ((MAVLink.MAV_MISSION_TYPE) cmb_missiontype.SelectedValue == MAVLink.MAV_MISSION_TYPE.FENCE)
-            {
-                fenceInclusionToolStripMenuItem.Visible = true;
-                fenceExclusionToolStripMenuItem.Visible = true;
-            }
-            else
-            {
-                fenceInclusionToolStripMenuItem.Visible = false;
-                fenceExclusionToolStripMenuItem.Visible = false;
-            }
         }
 
         private void convertFromGeographic(double lat, double lng)
@@ -3847,9 +3589,12 @@ namespace MissionPlanner.GCSViews
                 {
                     try
                     {
+                        RememberPolygon(drawnpolygon, drawnpolygon.Points.ToList());
                         drawnpolygon.Points.RemoveAt(no - 1);
-
-                        redrawPolygonSurvey(drawnpolygon.Points.Select(a => new PointLatLngAlt(a)).ToList());
+                        if (drawnpolygon.Points.Count < 3)
+                            RemovePolygon(drawnpolygon);
+                        else
+                            ShowPolygons();
                     }
                     catch (Exception ex)
                     {
@@ -3979,24 +3724,6 @@ namespace MissionPlanner.GCSViews
             ChangeColumnHeader(MAVLink.MAV_CMD.WAYPOINT.ToString());
             updateUndoBuffer(false);
             setfromMap(ans.Lat, ans.Lng, (int) ans.Alt);
-        }
-
-        public void FenceExclusionToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            int count = 0;
-            drawnpolygon.Points.ForEach(a => AddCommand(MAVLink.MAV_CMD.FENCE_POLYGON_VERTEX_EXCLUSION,
-                drawnpolygon.Points.Count, 0, 0, 0, a.Lng, a.Lat, count++));
-
-            clearPolygonToolStripMenuItem_Click(null, null);
-        }
-
-        public void FenceInclusionToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            int count = 0;
-            drawnpolygon.Points.ForEach(a => AddCommand(MAVLink.MAV_CMD.FENCE_POLYGON_VERTEX_INCLUSION,
-                drawnpolygon.Points.Count, 0, 0, 0, a.Lng, a.Lat, count++));
-
-            clearPolygonToolStripMenuItem_Click(null, null);
         }
 
         private void FetchPath()
@@ -4214,164 +3941,6 @@ namespace MissionPlanner.GCSViews
             }
         }
 
-        public void fromSHPToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            using (OpenFileDialog fd = new OpenFileDialog())
-            {
-                fd.Filter = "Shape file|*.shp";
-                DialogResult result = fd.ShowDialog();
-                string file = fd.FileName;
-                ProjectionInfo pStart = new ProjectionInfo();
-                ProjectionInfo pESRIEnd = KnownCoordinateSystems.Geographic.World.WGS1984;
-                bool reproject = false;
-                // Poly Clear
-                drawnpolygonsoverlay.Markers.Clear();
-                drawnpolygonsoverlay.Polygons.Clear();
-                drawnpolygon.Points.Clear();
-                if (File.Exists(file))
-                {
-                    string prjfile = Path.GetDirectoryName(file) + Path.DirectorySeparatorChar +
-                                     Path.GetFileNameWithoutExtension(file) + ".prj";
-                    if (File.Exists(prjfile))
-                    {
-                        using (
-                            StreamReader re =
-                                File.OpenText(Path.GetDirectoryName(file) + Path.DirectorySeparatorChar +
-                                              Path.GetFileNameWithoutExtension(file) + ".prj"))
-                        {
-                            pStart.ParseEsriString(re.ReadLine());
-                            reproject = true;
-                        }
-                    }
-
-                    try
-                    {
-                        IFeatureSet fs = FeatureSet.Open(file);
-                        fs.FillAttributes();
-                        int rows = fs.NumRows();
-                        DataTable dtOriginal = fs.DataTable;
-                        for (int row = 0; row < dtOriginal.Rows.Count; row++)
-                        {
-                            object[] original = dtOriginal.Rows[row].ItemArray;
-                        }
-
-                        string path = Path.GetDirectoryName(file);
-                        foreach (var feature in fs.Features)
-                        {
-                            foreach (var point in feature.Geometry.Coordinates)
-                            {
-                                if (reproject)
-                                {
-                                    double[] xyarray = {point.X, point.Y};
-                                    double[] zarray = {point.Z};
-                                    Reproject.ReprojectPoints(xyarray, zarray, pStart, pESRIEnd, 0, 1);
-                                    point.X = xyarray[0];
-                                    point.Y = xyarray[1];
-                                    try
-                                    {
-                                        if (zarray[0] != double.NaN)
-                                            point.Z = zarray[0];
-                                    }
-                                    catch { }
-                                }
-
-                                drawnpolygon.Points.Add(new PointLatLng(point.Y, point.X));
-                                addpolygonmarkergrid(drawnpolygon.Points.Count.ToString(), point.X, point.Y, 0);
-                            }
-
-                            // remove loop close
-                            if (drawnpolygon.Points.Count > 1 &&
-                                drawnpolygon.Points[0] == drawnpolygon.Points[drawnpolygon.Points.Count - 1])
-                            {
-                                drawnpolygon.Points.RemoveAt(drawnpolygon.Points.Count - 1);
-                            }
-
-                            drawnpolygonsoverlay.Polygons.Add(drawnpolygon);
-                            MainMap.UpdatePolygonLocalPosition(drawnpolygon);
-                            MainMap.Invalidate();
-                            MainMap.ZoomAndCenterMarkers(drawnpolygonsoverlay.Id);
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        CustomMessageBox.Show(Strings.ERROR + "\n" + ex, Strings.ERROR);
-                    }
-                }
-            }
-        }
-
-        public void fromCurrentWaypointsMenuItem_Click(object sender, EventArgs e)
-        {
-            if (Commands.Rows.Count == 0) return;
-            List<PointLatLngAlt> currentWaypoints = new List<PointLatLngAlt>();
-            foreach (DataGridViewRow row in Commands.Rows)
-            {
-                if (row.Cells[Command.Index].Value.ToString() == MAVLink.MAV_CMD.WAYPOINT.ToString())
-                {
-                    currentWaypoints.Add(new PointLatLngAlt(double.Parse(row.Cells[Lat.Index].Value.ToString()),
-                                                            double.Parse(row.Cells[Lon.Index].Value.ToString()),
-                                                            double.Parse(row.Cells[Alt.Index].Value.ToString())));
-                }
-            }
-            redrawPolygonSurvey(currentWaypoints);
-            if (CustomMessageBox.Show("Clear current waypoints?", "Confirm",
-                                       MessageBoxButtons.YesNo) == (int)DialogResult.Yes)
-            {
-                clearMissionToolStripMenuItem_Click(null, null);  // perhaps not best practice to directly call "click" events
-            }
-        }
-        private void offsetPolygonToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            if (drawnpolygon.Points.Count == 0)
-            {
-                return;
-            }
-            string meter = "0";
-            double intmeter = 0;
-            if (InputBox.Show("Offset in Meters", "Please enter the offset in meters. Enter a negative value to make the polygon smaller", ref meter) == DialogResult.OK)
-            {
-                if (meter != "0")
-                {
-                    intmeter = double.Parse(meter);
-                }
-            }
-            List<PointLatLngAlt> list = new List<PointLatLngAlt>();
-            drawnpolygon.Points.ForEach(x => { list.Add(x); });
-
-            List<utmpos> ans = new List<utmpos>();
-
-            // utm zone distance calcs will be done in
-            int utmzone = list[0].GetUTMZone();
-
-            // utm position list
-            List<utmpos> utmpositions = utmpos.ToList(PointLatLngAlt.ToUTM(utmzone, list), utmzone);
-
-            // close the loop if its not already
-            if (utmpositions[0] != utmpositions[utmpositions.Count - 1])
-                utmpositions.Add(utmpositions[0]); // make a full loop
-
-            ClipperLib.ClipperOffset clipperOffset = new ClipperLib.ClipperOffset();
-
-            clipperOffset.AddPath(utmpositions.Select(a => { return new ClipperLib.IntPoint(a.x * 1000.0, a.y * 1000.0); }).ToList(), ClipperLib.JoinType.jtMiter, ClipperLib.EndType.etClosedPolygon);
-
-            List<utmpos> ans1 = new List<utmpos>();
-
-            ClipperLib.PolyTree tree = new ClipperLib.PolyTree();
-            clipperOffset.Execute(ref tree, (Int64)(intmeter * 1000.0));
-
-            if (tree.ChildCount == 0)
-                return;
-
-            foreach (var treeChild in tree.Childs)
-            {
-                ans1 = treeChild.Contour.Select(a => new utmpos(a.X / 1000.0, a.Y / 1000.0, utmzone))
-                    .ToList();
-
-                ans.AddRange(ans1);
-            }
-            redrawPolygonSurvey(ans.Select(plla => { var a = plla.ToLLA(); a.Tag = "S"; return a; }).ToList());
-        }
-
         void DoGeofencePointsUpload(IProgressReporterDialogue PRD)
         {
             // points + return + close
@@ -4519,17 +4088,7 @@ namespace MissionPlanner.GCSViews
 
             try
             {
-                IProgressReporterDialogue frmProgressReporter = new ProgressReporterDialogue
-                {
-                    StartPosition = FormStartPosition.CenterScreen,
-                    Text = "Sending fence points"
-                };
-
-                frmProgressReporter.DoWork += DoGeofencePointsUpload;
-                frmProgressReporter.UpdateProgressAndStatus(-1, "Sending fence points");
-                ThemeManager.ApplyThemeTo(frmProgressReporter);
-                frmProgressReporter.RunBackgroundOperationAsync();
-                frmProgressReporter.Dispose();
+                Transfer(true, DoGeofencePointsUpload, MAVLink.MAV_MISSION_TYPE.FENCE);
 
                 try
                 {
@@ -4543,15 +4102,13 @@ namespace MissionPlanner.GCSViews
                 }
 
                 // clear everything
-                drawnpolygonsoverlay.Polygons.Clear();
-                drawnpolygonsoverlay.Markers.Clear();
                 geofenceoverlay.Polygons.Clear();
                 geofencepolygon.Points.Clear();
 
                 // add polygon
                 geofencepolygon.Points.AddRange(drawnpolygon.Points.ToArray());
 
-                drawnpolygon.Points.Clear();
+                RemovePolygon(drawnpolygon);
 
                 geofenceoverlay.Polygons.Add(geofencepolygon);
 
@@ -4659,8 +4216,28 @@ namespace MissionPlanner.GCSViews
             return new RectLatLng(maxy, minx, Math.Abs(maxx - minx), Math.Abs(miny - maxy));
         }
 
+        // reads or writes the plan in the table, under a window of how it goes
+        private void Transfer(bool write, MissionPlanner.Utilities.DoWorkEventHandler work, MAVLink.MAV_MISSION_TYPE? type = null)
+        {
+            using (var dialog = new MissionTransferDialog(type ?? shownPlan, write, MainV2.comPort.MAV))
+            {
+                dialog.DoWork += work;
+                ThemeManager.ApplyThemeTo(dialog);
+                dialog.RunBackgroundOperationAsync();
+            }
+        }
+
+        // how many of the plan's items have gone, without home, which a mission has first
+        private static Action<int, int> Counting(MissionTransferDialog dialog, MAVLink.MAV_MISSION_TYPE type)
+        {
+            int home = type == MAVLink.MAV_MISSION_TYPE.MISSION &&
+                       MainV2.comPort.MAV.apname == MAVLink.MAV_AUTOPILOT.ARDUPILOTMEGA ? 1 : 0;
+            return (done, total) => dialog?.SetItems(Math.Max(0, done - home), Math.Max(0, total - home));
+        }
+
         private void getWPs(IProgressReporterDialogue sender)
         {
+            var dialog = sender as MissionTransferDialog;
             MAVLink.MAV_MISSION_TYPE type;
             if (IsHandleCreated)
             {
@@ -4678,6 +4255,8 @@ namespace MissionPlanner.GCSViews
             // Read from Settings when handle isn't created, otherwise from the checkbox
             bool useMavFtp = IsHandleCreated ? chk_usemavftp.Checked : Settings.Instance.GetBoolean("UseMissionMAVFTP", false);
 
+            if (dialog != null)
+                dialog.Method = useMavFtp ? "MAVFTP" : "Standard";
             if (useMavFtp)
             {
                 try
@@ -4698,14 +4277,20 @@ namespace MissionPlanner.GCSViews
                         return null;
                     });
                     var values = missionpck.unpack(paramfileTask.GetAwaiter().GetResult().ToArray());
-                    MainV2.comPort.MAVlist[MainV2.comPort.MAV.sysid, MainV2.comPort.MAV.compid].wps.Clear();
-                    values.wps.ForEach(wp => MainV2.comPort.MAVlist[MainV2.comPort.MAV.sysid, MainV2.comPort.MAV.compid].wps[wp.seq] = wp);
+                    var mav = MainV2.comPort.MAVlist[MainV2.comPort.MAV.sysid, MainV2.comPort.MAV.compid];
+                    var copy = type == MAVLink.MAV_MISSION_TYPE.FENCE ? mav.fencepoints
+                        : type == MAVLink.MAV_MISSION_TYPE.RALLY ? mav.rallypoints : mav.wps;
+                    copy.Clear();
+                    values.wps.ForEach(wp => copy[wp.seq] = wp);
+                    Counting(dialog, type)(values.wps.Count, values.wps.Count);
                     WPtoScreen(values.wps.Select(a => (Locationwp)a).ToList());
                     return;
                 }
                 catch (Exception ex)
                 {
                     log.Error(ex);
+                    if (dialog != null)
+                        dialog.Method = "Standard";
                 }
             }
 
@@ -4723,68 +4308,73 @@ namespace MissionPlanner.GCSViews
                     }
 
                     sender.UpdateProgressAndStatus(percent, status);
-                }).GetAwaiter().GetResult();
+                }, Counting(dialog, type)).GetAwaiter().GetResult();
 
             WPtoScreen(cmds);
         }
 
+        /// <summary>
+        /// Inserts a row for a waypoint and selects it, asking after which one where there are any. False where that was
+        /// canceled, or isn't one.
+        /// </summary>
+        private bool InsertRow()
+        {
+            int row = 0;
+            if (Commands.Rows.Count > 0)
+            {
+                string wpno = Math.Min(selectedrow + 1, Commands.Rows.Count).ToString("0");
+                if (InputBox.Show("Insert WP", "Insert WP after wp#", ref wpno) != DialogResult.OK)
+                    return false;
+                if (!int.TryParse(wpno, out row) || row < 0 || row > Commands.Rows.Count)
+                {
+                    CustomMessageBox.Show("Invalid insert position", Strings.ERROR);
+                    return false;
+                }
+            }
+
+            Commands.Rows.Insert(row, 1);
+            selectedrow = row;
+            return true;
+        }
+
         public void insertSplineWPToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            string wpno = (selectedrow + 1).ToString("0");
-            if (InputBox.Show("Insert WP", "Insert WP after wp#", ref wpno) == DialogResult.OK)
+            if (!InsertRow())
+                return;
+
+            try
             {
-                try
-                {
-                    Commands.Rows.Insert(int.Parse(wpno), 1);
-                }
-                catch
-                {
-                    CustomMessageBox.Show(Strings.InvalidNumberEntered, Strings.ERROR);
-                    return;
-                }
-
-                selectedrow = int.Parse(wpno);
-
-                try
-                {
-                    Commands.Rows[selectedrow].Cells[Command.Index].Value = MAVLink.MAV_CMD.SPLINE_WAYPOINT.ToString();
-                }
-                catch
-                {
-                    CustomMessageBox.Show("SPLINE_WAYPOINT command not supported.");
-                    Commands.Rows.RemoveAt(selectedrow);
-                    return;
-                }
-
-                ChangeColumnHeader(MAVLink.MAV_CMD.SPLINE_WAYPOINT.ToString());
-
-                updateUndoBuffer(false);
-                setfromMap(MouseDownStart.Lat, MouseDownStart.Lng, (int) float.Parse(TXT_DefaultAlt.Text));
+                Commands.Rows[selectedrow].Cells[Command.Index].Value = MAVLink.MAV_CMD.SPLINE_WAYPOINT.ToString();
             }
+            catch
+            {
+                CustomMessageBox.Show("SPLINE_WAYPOINT command not supported.");
+                Commands.Rows.RemoveAt(selectedrow);
+                return;
+            }
+
+            ChangeColumnHeader(MAVLink.MAV_CMD.SPLINE_WAYPOINT.ToString());
+
+            updateUndoBuffer(false);
+            setfromMap(MouseDownStart.Lat, MouseDownStart.Lng, (int) float.Parse(TXT_DefaultAlt.Text));
         }
 
         public void insertWpToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            string wpno = (selectedrow + 1).ToString("0");
-            if (InputBox.Show("Insert WP", "Insert WP after wp#", ref wpno) == DialogResult.OK)
+            // a fence circle or a rally point, as a click there is
+            if (!PlansMission)
             {
-                try
-                {
-                    Commands.Rows.Insert(int.Parse(wpno), 1);
-                }
-                catch
-                {
-                    CustomMessageBox.Show("Invalid insert position", Strings.ERROR);
-                    return;
-                }
-
-                selectedrow = int.Parse(wpno);
-
-                ChangeColumnHeader(MAVLink.MAV_CMD.WAYPOINT.ToString());
-
-                updateUndoBuffer(false);
-                setfromMap(MouseDownStart.Lat, MouseDownStart.Lng, (int) float.Parse(TXT_DefaultAlt.Text));
+                AddWPToMap(MouseDownStart.Lat, MouseDownStart.Lng, 0);
+                return;
             }
+
+            if (!InsertRow())
+                return;
+
+            ChangeColumnHeader(MAVLink.MAV_CMD.WAYPOINT.ToString());
+
+            updateUndoBuffer(false);
+            setfromMap(MouseDownStart.Lat, MouseDownStart.Lng, (int) float.Parse(TXT_DefaultAlt.Text));
         }
 
         public void jumpstartToolStripMenuItem_Click(object sender, EventArgs e)
@@ -4793,6 +4383,7 @@ namespace MissionPlanner.GCSViews
             if (DialogResult.Cancel == InputBox.Show("Jump repeat", "Number of times to Repeat", ref repeat))
                 return;
 
+            updateUndoBuffer(true);
             selectedrow = Commands.Rows.Add();
 
             Commands.Rows[selectedrow].Cells[Command.Index].Value = MAVLink.MAV_CMD.DO_JUMP.ToString();
@@ -4813,6 +4404,7 @@ namespace MissionPlanner.GCSViews
             if (DialogResult.Cancel == InputBox.Show("Jump repeat", "Number of times to Repeat", ref repeat))
                 return;
 
+            updateUndoBuffer(true);
             selectedrow = Commands.Rows.Add();
 
             Commands.Rows[selectedrow].Cells[Command.Index].Value = MAVLink.MAV_CMD.DO_JUMP.ToString();
@@ -4980,6 +4572,7 @@ namespace MissionPlanner.GCSViews
         {
             if (MainV2.comPort.MAV.cs.lat != 0)
             {
+                RememberHome();
                 TXT_homealt.Text = (MainV2.comPort.MAV.cs.altasl).ToString("0.00");
                 TXT_homelat.Text = MainV2.comPort.MAV.cs.lat.ToString();
                 TXT_homelng.Text = MainV2.comPort.MAV.cs.lng.ToString();
@@ -5047,10 +4640,7 @@ namespace MissionPlanner.GCSViews
                 if (File.Exists(fd.FileName))
                 {
                     StreamReader sr = new StreamReader(fd.OpenFile());
-
-                    drawnpolygonsoverlay.Markers.Clear();
-                    drawnpolygonsoverlay.Polygons.Clear();
-                    drawnpolygon.Points.Clear();
+                    var corners = new List<PointLatLng>();
 
                     int a = 0;
 
@@ -5080,30 +4670,16 @@ namespace MissionPlanner.GCSViews
                             }
                             else
                             {
-                                drawnpolygon.Points.Add(new PointLatLng(
+                                corners.Add(new PointLatLng(
                                     double.Parse(items[0], CultureInfo.InvariantCulture),
                                     double.Parse(items[1], CultureInfo.InvariantCulture)));
-                                addpolygonmarkergrid(drawnpolygon.Points.Count.ToString(),
-                                    double.Parse(items[1], CultureInfo.InvariantCulture),
-                                    double.Parse(items[0], CultureInfo.InvariantCulture), 0);
                             }
 
                             a++;
                         }
                     }
 
-                    // remove loop close
-                    if (drawnpolygon.Points.Count > 1 &&
-                        drawnpolygon.Points[0] == drawnpolygon.Points[drawnpolygon.Points.Count - 1])
-                    {
-                        drawnpolygon.Points.RemoveAt(drawnpolygon.Points.Count - 1);
-                    }
-
-                    drawnpolygonsoverlay.Polygons.Add(drawnpolygon);
-
-                    MainMap.UpdatePolygonLocalPosition(drawnpolygon);
-
-                    MainMap.Invalidate();
+                    AddPolygons(new List<List<PointLatLng>> {MapPolygons.Open(corners)});
                 }
             }
         }
@@ -5217,64 +4793,6 @@ namespace MissionPlanner.GCSViews
                     {
                         CustomMessageBox.Show(Strings.Bad_KML_File + ex);
                     }
-                }
-            }
-        }
-
-        public void loadPolygonToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            using (OpenFileDialog fd = new OpenFileDialog())
-            {
-                fd.Filter = "Polygon (*.poly)|*.poly";
-                fd.ShowDialog();
-                if (File.Exists(fd.FileName))
-                {
-                    StreamReader sr = new StreamReader(fd.OpenFile());
-
-                    drawnpolygonsoverlay.Markers.Clear();
-                    drawnpolygonsoverlay.Polygons.Clear();
-                    drawnpolygon.Points.Clear();
-
-                    int a = 0;
-
-                    while (!sr.EndOfStream)
-                    {
-                        string line = sr.ReadLine();
-                        if (line.StartsWith("#"))
-                        {
-                        }
-                        else
-                        {
-                            string[] items = line.Split(new[] {' ', '\t'}, StringSplitOptions.RemoveEmptyEntries);
-
-                            if (items.Length < 2)
-                                continue;
-
-                            drawnpolygon.Points.Add(new PointLatLng(
-                                double.Parse(items[0], CultureInfo.InvariantCulture),
-                                double.Parse(items[1], CultureInfo.InvariantCulture)));
-                            addpolygonmarkergrid(drawnpolygon.Points.Count.ToString(),
-                                double.Parse(items[1], CultureInfo.InvariantCulture),
-                                double.Parse(items[0], CultureInfo.InvariantCulture), 0);
-
-                            a++;
-                        }
-                    }
-
-                    // remove loop close
-                    if (drawnpolygon.Points.Count > 1 &&
-                        drawnpolygon.Points[0] == drawnpolygon.Points[drawnpolygon.Points.Count - 1])
-                    {
-                        drawnpolygon.Points.RemoveAt(drawnpolygon.Points.Count - 1);
-                    }
-
-                    drawnpolygonsoverlay.Polygons.Add(drawnpolygon);
-
-                    MainMap.UpdatePolygonLocalPosition(drawnpolygon);
-
-                    MainMap.Invalidate();
-
-                    MainMap.ZoomAndCenterMarkers(drawnpolygonsoverlay.Id);
                 }
             }
         }
@@ -5407,7 +4925,7 @@ namespace MissionPlanner.GCSViews
 
                 writeKML();
 
-                MainMap.ZoomAndCenterMarkers("WPOverlay");
+                ZoomToOverlay("WPOverlay");
             }
         }
 
@@ -5458,6 +4976,7 @@ namespace MissionPlanner.GCSViews
 
         public void loiterForeverToolStripMenuItem_Click(object sender, EventArgs e)
         {
+            updateUndoBuffer(true);
             selectedrow = Commands.Rows.Add();
 
             Commands.Rows[selectedrow].Cells[Command.Index].Value = MAVLink.MAV_CMD.LOITER_UNLIM.ToString();
@@ -5543,74 +5062,65 @@ namespace MissionPlanner.GCSViews
                 // y
                 utm2[1] = utm2[1] - (utm2[1] % gridsize);
 
-                // x's
-                for (double x = utm1[0]; x < utm2[0]; x += gridsize)
+                // in the gray behind the waypoints
+                using (var line = new Pen(ThemeManager.BGColor, 1))
+                using (var edge = new Pen(ThemeManager.BGColor, 2))
                 {
-                    var p1 = MainMap.FromLatLngToLocal(PointLatLngAlt.FromUTM(zone, x, utm1[1]));
-                    var p2 = MainMap.FromLatLngToLocal(PointLatLngAlt.FromUTM(zone, x, utm2[1]));
+                    // x's
+                    for (double x = utm1[0]; x < utm2[0]; x += gridsize)
+                    {
+                        var p1 = MainMap.FromLatLngToLocal(PointLatLngAlt.FromUTM(zone, x, utm1[1]));
+                        var p2 = MainMap.FromLatLngToLocal(PointLatLngAlt.FromUTM(zone, x, utm2[1]));
 
-                    int x1 = (int) p1.X;
-                    int y1 = (int) p1.Y;
-                    int x2 = (int) p2.X;
-                    int y2 = (int) p2.Y;
+                        int x1 = (int) p1.X;
+                        int y1 = (int) p1.Y;
+                        int x2 = (int) p2.X;
+                        int y2 = (int) p2.Y;
 
-                    e.Graphics.DrawLine(new Pen(MainMap.SelectionPen.Color, 1), x1, y1, x2, y2);
-                }
+                        e.Graphics.DrawLine(line, x1, y1, x2, y2);
+                    }
 
-                // y's
-                for (double y = utm2[1]; y < utm1[1]; y += gridsize)
-                {
-                    var p1 = MainMap.FromLatLngToLocal(PointLatLngAlt.FromUTM(zone, utm1[0], y));
-                    var p2 = MainMap.FromLatLngToLocal(PointLatLngAlt.FromUTM(zone, utm2[0], y));
+                    // y's
+                    for (double y = utm2[1]; y < utm1[1]; y += gridsize)
+                    {
+                        var p1 = MainMap.FromLatLngToLocal(PointLatLngAlt.FromUTM(zone, utm1[0], y));
+                        var p2 = MainMap.FromLatLngToLocal(PointLatLngAlt.FromUTM(zone, utm2[0], y));
 
-                    int x1 = (int) p1.X;
-                    int y1 = (int) p1.Y;
-                    int x2 = (int) p2.X;
-                    int y2 = (int) p2.Y;
+                        int x1 = (int) p1.X;
+                        int y1 = (int) p1.Y;
+                        int x2 = (int) p2.X;
+                        int y2 = (int) p2.Y;
 
-                    e.Graphics.DrawLine(new Pen(MainMap.SelectionPen.Color, 1), x1, y1, x2, y2);
-                }
+                        e.Graphics.DrawLine(line, x1, y1, x2, y2);
+                    }
 
-                //zone boundary
-                {
-                    var p1 = MainMap.FromLatLngToLocal(new PointLatLng(plla1.Lat, lngstart));
-                    var p2 = MainMap.FromLatLngToLocal(new PointLatLng(plla2.Lat, lngstart));
+                    //zone boundary
+                    {
+                        var p1 = MainMap.FromLatLngToLocal(new PointLatLng(plla1.Lat, lngstart));
+                        var p2 = MainMap.FromLatLngToLocal(new PointLatLng(plla2.Lat, lngstart));
 
-                    int x1 = (int) p1.X;
-                    int y1 = (int) p1.Y;
-                    int x2 = (int) p2.X;
-                    int y2 = (int) p2.Y;
+                        int x1 = (int) p1.X;
+                        int y1 = (int) p1.Y;
+                        int x2 = (int) p2.X;
+                        int y2 = (int) p2.Y;
 
-                    e.Graphics.DrawLine(new Pen(MainMap.SelectionPen.Color, 2), x1, y1, x2, y2);
-                }
-                {
-                    var p1 = MainMap.FromLatLngToLocal(new PointLatLng(plla1.Lat, lngend));
-                    var p2 = MainMap.FromLatLngToLocal(new PointLatLng(plla2.Lat, lngend));
+                        e.Graphics.DrawLine(edge, x1, y1, x2, y2);
+                    }
+                    {
+                        var p1 = MainMap.FromLatLngToLocal(new PointLatLng(plla1.Lat, lngend));
+                        var p2 = MainMap.FromLatLngToLocal(new PointLatLng(plla2.Lat, lngend));
 
-                    int x1 = (int) p1.X;
-                    int y1 = (int) p1.Y;
-                    int x2 = (int) p2.X;
-                    int y2 = (int) p2.Y;
+                        int x1 = (int) p1.X;
+                        int y1 = (int) p1.Y;
+                        int x2 = (int) p2.X;
+                        int y2 = (int) p2.Y;
 
-                    e.Graphics.DrawLine(new Pen(MainMap.SelectionPen.Color, 2), x1, y1, x2, y2);
+                        e.Graphics.DrawLine(edge, x1, y1, x2, y2);
+                    }
                 }
             }
 
             e.Graphics.ResetTransform();
-
-            polyicon.Location = new Point(10, 100);
-            polyicon.Paint(e.Graphics);
-
-            e.Graphics.ResetTransform();
-
-            zoomicon.Location = new Point(10, polyicon.Location.Y + polyicon.Height + 5);
-            zoomicon.Paint(e.Graphics);
-
-            e.Graphics.ResetTransform();
-
-#if !LIB
-            PaintAutolandIcon(e.Graphics, zoomicon);
-#endif
         }
 
         private void MainMap_Resize(object sender, EventArgs e)
@@ -5663,12 +5173,8 @@ namespace MissionPlanner.GCSViews
 
         public void panelMap_Resize(object sender, EventArgs e)
         {
-            // this is a mono fix for the zoom bar
-            //Console.WriteLine("panelmap "+panelMap.Size.ToString());
-            MainMap.Size = new Size(panelMap.Size.Width - 50, panelMap.Size.Height);
-            TRK_zoom.Location = new Point(panelMap.Size.Width - 50, TRK_zoom.Location.Y);
-            TRK_zoom.Size = new Size(TRK_zoom.Size.Width, panelMap.Size.Height - TRK_zoom.Location.Y);
-            label11.Location = new Point(panelMap.Size.Width - 50, label11.Location.Y);
+            // all of it: the zoom and the tools are drawn on the map
+            MainMap.Size = panelMap.Size;
         }
 
         private void SetMapZoomLevel(double zoom)
@@ -5683,8 +5189,8 @@ namespace MissionPlanner.GCSViews
 
         public void Planner_Resize(object sender, EventArgs e)
         {
-            MainMap.Zoom = TRK_zoom.Value;
-            SetMapZoomLevel(MainMap.Zoom);
+            // the hidden slider and box after the map, not the map after them: it only says so of whole levels
+            MainMap_OnMapZoomChanged();
         }
 
         /// <summary>
@@ -5714,27 +5220,8 @@ namespace MissionPlanner.GCSViews
         private void POI_POIModified(object sender, EventArgs e)
         {
             POI.UpdateOverlay(poioverlay);
-        }
-
-        public void poiaddToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            POI.POIAdd(MouseDownStart);
-        }
-
-        public void poideleteToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            if (CurrentPOIMarker == null)
-                return;
-
-            POI.POIDelete(CurrentPOIMarker);
-        }
-
-        public void poieditToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            if (CurrentGMapMarker == null || !(CurrentGMapMarker is GMapMarkerPOI))
-                return;
-
-            POI.POIEdit(CurrentPOIMarker);
+            // one that was under the pointer is another now, or gone
+            CurrentPOIMarker = null;
         }
 
         public void prefetchToolStripMenuItem_Click(object sender, EventArgs e)
@@ -6400,6 +5887,7 @@ namespace MissionPlanner.GCSViews
 
                             if (dr == DialogResult.OK)
                             {
+                                RememberHome();
                                 TXT_homelat.Text = (double.Parse(cellhome.Value.ToString())).ToString();
                                 cellhome = Commands.Rows[0].Cells[Lon.Index] as DataGridViewTextBoxCell;
                                 TXT_homelng.Text = (double.Parse(cellhome.Value.ToString())).ToString();
@@ -6617,11 +6105,16 @@ namespace MissionPlanner.GCSViews
             if (float.TryParse(heading, out ans))
             {
                 MainMap.Bearing = ans;
+#if !LIB
+                // its handle points where the landing does on the screen
+                DrawAutolands();
+#endif
             }
         }
 
         public void rTLToolStripMenuItem_Click(object sender, EventArgs e)
         {
+            updateUndoBuffer(true);
             selectedrow = Commands.Rows.Add();
 
             Commands.Rows[selectedrow].Cells[Command.Index].Value = MAVLink.MAV_CMD.RETURN_TO_LAUNCH.ToString();
@@ -6637,50 +6130,6 @@ namespace MissionPlanner.GCSViews
         {
             savewaypoints();
             writeKML();
-        }
-
-        public void savePolygonToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            if (drawnpolygon.Points.Count == 0)
-            {
-                return;
-            }
-
-
-            using (SaveFileDialog sf = new SaveFileDialog())
-            {
-                sf.Filter = "Polygon (*.poly)|*.poly";
-                var result = sf.ShowDialog();
-                if (sf.FileName != "" && result == DialogResult.OK)
-                {
-                    try
-                    {
-                        StreamWriter sw = new StreamWriter(sf.OpenFile());
-
-                        sw.WriteLine("#saved by Mission Planner " + Application.ProductVersion);
-
-                        if (drawnpolygon.Points.Count > 0)
-                        {
-                            foreach (var pll in drawnpolygon.Points)
-                            {
-                                sw.WriteLine(pll.Lat.ToString(CultureInfo.InvariantCulture) + " " +
-                                             pll.Lng.ToString(CultureInfo.InvariantCulture));
-                            }
-
-                            PointLatLng pll2 = drawnpolygon.Points[0];
-
-                            sw.WriteLine(pll2.Lat.ToString(CultureInfo.InvariantCulture) + " " +
-                                         pll2.Lng.ToString(CultureInfo.InvariantCulture));
-                        }
-
-                        sw.Close();
-                    }
-                    catch
-                    {
-                        CustomMessageBox.Show("Failed to write fence file");
-                    }
-                }
-            }
         }
 
         public void saveRallyPointsToolStripMenuItem_Click(object sender, EventArgs e)
@@ -6985,6 +6434,11 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
                     }).ToList();
                 }
 
+                var dialog = sender as MissionTransferDialog;
+                if (dialog != null)
+                    dialog.Method = chk_usemavftp.Checked ? "MAVFTP" : "Standard";
+                Counting(dialog, type)(0, commandlist.Count);
+
                 if (chk_usemavftp.Checked)
                 {
                     try
@@ -6998,11 +6452,14 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
                             ftp.UploadFile("@MISSION/fence.dat", new MemoryStream(values), null);
                         if (type == MAVLink.MAV_MISSION_TYPE.RALLY)
                             ftp.UploadFile("@MISSION/rally.dat", new MemoryStream(values), null);
+                        Counting(dialog, type)(commandlist.Count, commandlist.Count);
                         return;
                     }
                     catch (Exception ex)
                     {
                         log.Error(ex);
+                        if (dialog != null)
+                            dialog.Method = "Standard";
                     }
                 }
 
@@ -7020,8 +6477,10 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
                             }
 
                             sender.UpdateProgressAndStatus((int) (percent * 0.95), status);
-                        }).ConfigureAwait(false);
+                        }, Counting(dialog, type)).ConfigureAwait(false);
 
+                    // it has none for a while after it starts
+                    sender.UpdateProgressAndStatus(95, "Asking the vehicle for its home position");
                     try
                     {
                         await MainV2.comPort.getHomePositionAsync(MainV2.comPort.sysidcurrent,
@@ -7042,26 +6501,30 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
                     }
                 }).GetAwaiter().GetResult();
 
-                ((ProgressReporterDialogue) sender).UpdateProgressAndStatus(95, "Setting params");
-
-                // use brute force, for all three possible params
-
-                // m
-                port.setParam("WP_RADIUS", float.Parse(TXT_WPRad.Text) / CurrentState.multiplierdist);
-
-                // m
-                port.setParam("WP_RADIUS_M", float.Parse(TXT_WPRad.Text) / CurrentState.multiplierdist);
-
-                // cm's
-                port.setParam("WPNAV_RADIUS", float.Parse(TXT_WPRad.Text) / CurrentState.multiplierdist * 100.0);
-
-                try
+                // a mission's: the boxes are not for rally points, and for a fence only size its circles
+                if (type == MAVLink.MAV_MISSION_TYPE.MISSION)
                 {
-                    port.setParam(new[] {"LOITER_RAD", "WP_LOITER_RAD"},
-                        float.Parse(TXT_loiterrad.Text) / CurrentState.multiplierdist);
-                }
-                catch
-                {
+                    sender.UpdateProgressAndStatus(95, "Setting the WP and loiter radius");
+
+                    // use brute force, for all three possible params
+
+                    // m
+                    port.setParam("WP_RADIUS", float.Parse(TXT_WPRad.Text) / CurrentState.multiplierdist);
+
+                    // m
+                    port.setParam("WP_RADIUS_M", float.Parse(TXT_WPRad.Text) / CurrentState.multiplierdist);
+
+                    // cm's
+                    port.setParam("WPNAV_RADIUS", float.Parse(TXT_WPRad.Text) / CurrentState.multiplierdist * 100.0);
+
+                    try
+                    {
+                        port.setParam(new[] {"LOITER_RAD", "WP_LOITER_RAD"},
+                            float.Parse(TXT_loiterrad.Text) / CurrentState.multiplierdist);
+                    }
+                    catch
+                    {
+                    }
                 }
 
                 commandlist?.ForEach(pnt =>
@@ -7076,7 +6539,7 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
                     }
                 });
 
-                ((ProgressReporterDialogue) sender).UpdateProgressAndStatus(100, "Done.");
+                sender.UpdateProgressAndStatus(100, "Done.");
             }
             catch (Exception ex)
             {
@@ -7141,7 +6604,12 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
                     return true;
                 }, MainV2.comPort.sysidcurrent, (byte)MainV2.comPort.compidcurrent);
 
-            ((ProgressReporterDialogue) sender).UpdateProgressAndStatus(0, "Set total wps ");
+            var dialog = sender as MissionTransferDialog;
+            if (dialog != null)
+                dialog.Method = "Fast";
+            var count = Counting(dialog, MAVLink.MAV_MISSION_TYPE.MISSION);
+            count(0, totalwpcountforupload);
+            sender.UpdateProgressAndStatus(0, "Set total wps ");
             MainV2.comPort.setWPTotal(totalwpcountforupload);
 
             // define the home point
@@ -7179,6 +6647,7 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
                     {
                         if (sender.doWorkArgs.CancelRequested)
                         {
+                            sender.doWorkArgs.CancelAcknowledged = true;
                             MainV2.comPort.setWPTotal(0);
                             MainV2.comPort.UnSubscribeToPacketType(sub1);
                             MainV2.comPort.UnSubscribeToPacketType(sub2);
@@ -7300,8 +6769,9 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
                 req.seq = (ushort) a;
 
                 if (Commands.Rows.Count > 0)
-                    ((ProgressReporterDialogue) sender).UpdateProgressAndStatus(a * 100 / Commands.Rows.Count,
+                    sender.UpdateProgressAndStatus(a * 100 / Commands.Rows.Count,
                         "Setting WP " + a);
+                count(a + 1, commandlist.Count);
                 log.Info("WP no " + a + " " + req.ToJSON(Formatting.None));
 
 
@@ -7336,15 +6806,17 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
             PointLatLngAlt last = HomeLocation;
             foreach (var lla in pointlist)
             {
-                if (lla == null)
+                // an ROI is looked at, not flown to: the next leg is from the waypoint before it
+                if (lla == null || (lla.Tag != null && lla.Tag.Contains("ROI")))
                     continue;
                 try
                 {
-                    if (lla.Tag != null && lla.Tag != "H" && !lla.Tag.Contains("ROI"))
+                    if (lla.Tag != null && lla.Tag != "H")
                     {
                         double height = lla.Alt - last.Alt;
                         double distance = lla.GetDistance(last);
-                        double grad = height / distance;
+                        // none to one at the same place, as two loiters in a row
+                        double grad = height == 0 ? 0 : height / distance;
 
                         Commands.Rows[int.Parse(lla.Tag) - 1].Cells[Grad.Index].Value =
                             (grad * 100).ToString("0.0");
@@ -7372,6 +6844,7 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
 
         public void setHomeHereToolStripMenuItem_Click(object sender, EventArgs e)
         {
+            RememberHome();
             TXT_homealt.Text =
                 (srtm.getAltitude(MouseDownStart.Lat, MouseDownStart.Lng).alt * CurrentState.multiplieralt)
                 .ToString("0.00");
@@ -7443,6 +6916,10 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
         {
             try
             {
+                // what was typed stays while there is none to have them from
+                if (!VehicleConnected)
+                    return;
+
                 log.Info("Loading wp params");
 
                 Dictionary<string, double> param =
@@ -7472,18 +6949,15 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
 
                 try
                 {
-                    TXT_loiterrad.Enabled = false;
                     if (param.ContainsKey("LOITER_RADIUS"))
                     {
                         TXT_loiterrad.Text =
                             (((double) param["LOITER_RADIUS"] * CurrentState.multiplierdist)).ToString();
-                        TXT_loiterrad.Enabled = true;
                     }
                     else if (param.ContainsKey("WP_LOITER_RAD"))
                     {
                         TXT_loiterrad.Text =
                             (((double) param["WP_LOITER_RAD"] * CurrentState.multiplierdist)).ToString();
-                        TXT_loiterrad.Enabled = true;
                     }
 
                     log.Info("param LOITER_RADIUS " + TXT_loiterrad.Text);
@@ -7508,20 +6982,9 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
 
         public void switchDockingToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            if (panelAction.Dock == DockStyle.Bottom)
-            {
-                panelAction.Dock = DockStyle.Right;
-                panelWaypoints.Dock = DockStyle.Bottom;
-            }
-            else
-            {
-                panelAction.Dock = DockStyle.Bottom;
-                panelAction.Height = 120;
-                panelWaypoints.Dock = DockStyle.Right;
-                panelWaypoints.Width = Width / 2;
-            }
-
-            Settings.Instance["FP_docking"] = panelAction.Dock.ToString();
+            DockTable(!TableOnRight);
+            // named for where the panel that was on the other side went
+            Settings.Instance["FP_docking"] = (TableOnRight ? DockStyle.Bottom : DockStyle.Right).ToString();
         }
 
         public void takeoffToolStripMenuItem_Click(object sender, EventArgs e)
@@ -7570,6 +7033,7 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
                 }
             }
 
+            updateUndoBuffer(true);
             selectedrow = Commands.Rows.Add();
 
             Commands.Rows[selectedrow].Cells[Command.Index].Value = MAVLink.MAV_CMD.TAKEOFF.ToString();
@@ -7640,14 +7104,11 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
         {
             try
             {
-                // Enable/disable center on MAV button based on vehicle location availability
-                bool hasLocation = MainV2.comPort.MAV.cs.lat != 0 || MainV2.comPort.MAV.cs.lng != 0;
-                if (BUT_center_on_mav.Enabled != hasLocation)
-                    BUT_center_on_mav.Enabled = hasLocation;
-
                 if (isMouseDown || CurentRectMarker != null)
                     return;
 
+                FollowVehicle();
+                MeasureMission();
 #if !LIB
                 // what the grid doesn't see: the fence parameters and state, and downloads into the vehicle's copy
                 UpdateTerrainProfile();
@@ -7828,6 +7289,9 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
             {
                 TXT_loiterrad.Text = "45";
             }
+
+            // the loiters on the map, and how long they take
+            writeKML();
         }
 
         public void TXT_WPRad_KeyPress(object sender, KeyPressEventArgs e)
@@ -8129,6 +7593,10 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
 
         private void groupmarkeradd(GMapMarker marker)
         {
+            // only a mission's are dragged and deleted together
+            if (!PlansMission)
+                return;
+
             System.Diagnostics.Debug.WriteLine("add marker " + marker.Tag.ToString());
             if (int.TryParse(marker.Tag.ToString(), out int temp))
             {
@@ -8158,11 +7626,11 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
             MouseDownStartLocal = e.Location;
 
 #if !LIB
-            if (DynamicPlacementMouseDown(e))
-                return;
             if (AutolandMouseDown(e))
                 return;
 #endif
+
+            polygonBefore = drawnpolygon.Points.ToList();
 
             //   Console.WriteLine("MainMap MD");
 
@@ -8195,10 +7663,8 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
 
         private void MainMap_MouseMove(object sender, MouseEventArgs e)
         {
-#if !LIB
-            if (DynamicPlacementMouseMove(e))
-                return;
-#endif
+            PolygonMouseMove(e);
+
             PointLatLng point = MainMap.FromLocalToLatLng(e.X, e.Y);
 
             if (MouseDownStart == point)
@@ -8390,38 +7856,8 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
                 return;
             }
 
-#if !LIB
-            if (DynamicPlacementMouseUp(e))
+            if (PolygonMouseUp(e))
                 return;
-#endif
-
-            // check if the mouse up happend over our button
-            if (polyicon.Rectangle.Contains(e.Location))
-            {
-                if (e.Button == MouseButtons.Right)
-                {
-                    polyicon.IsSelected = false;
-                    clearPolygonToolStripMenuItem_Click(this, null);
-
-                    contextMenuStrip1.Visible = false;
-
-                    return;
-                }
-
-                contextMenuStripPoly.Show(MainMap, e.Location);
-                return;
-            }
-
-            if (zoomicon.Rectangle.Contains(e.Location))
-            {
-                contextMenuStripZoom.Show(MainMap, e.Location);
-                return;
-            }
-
-#if !LIB
-            if (AutolandIconClick(e.Location))
-                return;
-#endif
 
             MouseDownEnd = MainMap.FromLocalToLatLng(e.X, e.Y);
 
@@ -8447,12 +7883,16 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
 
                 if (CurrentMidLine is GMapMarkerPlus)
                 {
-                    updateUndoBuffer(true);
+                    if (CurrentMidLine.Overlay == drawnpolygonsoverlay)
+                        RememberPolygon(drawnpolygon, drawnpolygon.Points.ToList());
+                    else
+                        updateUndoBuffer(true);
                     int pnt2 = 0;
                     var midline = CurrentMidLine.Tag as midline?;
                     // var pnt1 = int.Parse(midline.now.Tag);
 
-                    if (polygongridmode && midline?.now != null)
+                    // on a side of the polygon, or else on a leg of the mission
+                    if (CurrentMidLine.Overlay == drawnpolygonsoverlay && midline?.now != null)
                     {
                         var idx = drawnpolygon.Points.IndexOf(midline?.now);
                         drawnpolygon.Points.Insert(idx + 1,
@@ -8480,7 +7920,8 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
                             else if ((MAVLink.MAV_MISSION_TYPE) cmb_missiontype.SelectedValue ==
                                      MAVLink.MAV_MISSION_TYPE.MISSION)
                             {
-                                while (pnt2 > 1 && CommandUtils.IsBookmark(GetCommandList()[pnt2 - 2].id))
+                                var commandlist = GetCommandList();
+                                while (pnt2 > 1 && CommandUtils.IsBookmark(commandlist[pnt2 - 2].id))
                                 {
                                     pnt2 -= 1;
                                 }
@@ -8502,6 +7943,12 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
                 if (e.Button == MouseButtons.Left)
                 {
                     isMouseDown = false;
+                }
+
+                if (Control.ModifierKeys == Keys.Control && !PlansMission)
+                {
+                    isMouseDraging = false;
+                    return;
                 }
 
                 if (Control.ModifierKeys == Keys.Control)
@@ -8538,9 +7985,15 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
 
                 if (!isMouseDraging)
                 {
-                    if (CurentRectMarker != null)
+                    // but a corner of a polygon can be on one
+                    if (CurentRectMarker != null && !polygongridmode)
                     {
                         // cant add WP in existing rect
+                        PolygonMarkerClick(CurentRectMarker);
+                    }
+                    else if (PolygonClick(e.Location))
+                    {
+                        // selected a polygon by its outline, or done with the one that was
                     }
 #if !LIB
                     else if (AutolandClick(currentMarker.Position))
@@ -8604,8 +8057,8 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
                                         int.Parse(CurentRectMarker.InnerMarker.Tag.ToString().Replace("grid", "")) -
                                         1] =
                                     new PointLatLng(MouseDownEnd.Lat, MouseDownEnd.Lng);
-                                MainMap.UpdatePolygonLocalPosition(drawnpolygon);
-                                MainMap.Invalidate();
+                                RememberPolygon(drawnpolygon, polygonBefore);
+                                ShowPolygons();
                             }
                             catch (Exception ex)
                             {
@@ -8866,7 +8319,7 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
 
                 if (int.TryParse(item.Tag.ToString(), out answer))
                 {
-                    Commands.CurrentCell = Commands[0, answer - 1];
+                    ShowRowOf(answer);
                 }
             }
             catch (Exception ex)
@@ -8894,7 +8347,7 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
                     {
                         try
                         {
-                            Commands.CurrentCell = Commands[0, answer - 1];
+                            ShowRowOf(answer);
                             //item.ToolTipText = "Alt: " + Commands[Alt.Index, answer - 1].Value;
                             //item.ToolTipMode = MarkerTooltipMode.OnMouseOver;
                         }
@@ -8918,7 +8371,8 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
                     return;
                 }
 
-                if (item is GMapMarkerPlus && ((GMapMarkerPlus) item).Tag is midline)
+                // a click while a polygon is drawn is its next corner, wherever it is
+                if (item is GMapMarkerPlus && ((GMapMarkerPlus) item).Tag is midline && !polygongridmode)
                 {
                     CurrentMidLine = item;
                     return;
@@ -8986,6 +8440,8 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
             MethodInvoker m = delegate
             {
                 lbl_status.Text = "Status: loaded tiles";
+                loadingTiles = false;
+                mapOverlay.Repaint();
 
                 //panelMenu.Text = "Menu, last load in " + MainMap.ElapsedMilliseconds + "ms";
 
@@ -9003,7 +8459,12 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
 
         private void MainMap_OnTileLoadStart()
         {
-            MethodInvoker m = delegate { lbl_status.Text = "Status: loading tiles..."; };
+            MethodInvoker m = delegate
+            {
+                lbl_status.Text = "Status: loading tiles...";
+                loadingTiles = true;
+                mapOverlay.Repaint();
+            };
             try
             {
                 if (IsHandleCreated) BeginInvoke(m);
@@ -9198,29 +8659,24 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
                 return;
             }
 
-            MainMap.Position = MainV2.comPort.MAV.cs.Location;
-            if (MainMap.Zoom < 17)
-                MainMap.Zoom = 17;
+            ZoomToPoint(MainV2.comPort.MAV.cs.Location);
         }
 
         private void zoomToMissionToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            MainMap.ZoomAndCenterMarkers("WPOverlay");
+            ZoomToOverlay("WPOverlay");
         }
 
         private void zoomToHomeToolStripMenuItem_Click(object sender, EventArgs e)
         {
             if (MainV2.comPort.MAV.cs.HomeLocation.Lat != 0 && MainV2.comPort.MAV.cs.HomeLocation.Lng != 0)
             {
-                MainMap.Position = MainV2.comPort.MAV.cs.HomeLocation;
+                ZoomToPoint(MainV2.comPort.MAV.cs.HomeLocation);
             }
-            else if (MainV2.comPort.MAV.cs.PlannedHomeLocation.Lat != 0 && MainV2.comPort.MAV.cs.PlannedHomeLocation.Lat != 0)
+            else if (MainV2.comPort.MAV.cs.PlannedHomeLocation.Lat != 0 && MainV2.comPort.MAV.cs.PlannedHomeLocation.Lng != 0)
             {
-                MainMap.Position = MainV2.comPort.MAV.cs.PlannedHomeLocation;
+                ZoomToPoint(MainV2.comPort.MAV.cs.PlannedHomeLocation);
             }
-
-            if (MainMap.Zoom < 17)
-                MainMap.Zoom = 17;
         }
 
         private void chk_usemavftp_CheckedChanged(object sender, EventArgs e)
@@ -9231,17 +8687,6 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
         private void BUT_clear_all_Click(object sender, EventArgs e)
         {
             clearMissionToolStripMenuItem_Click(sender, e);
-        }
-
-        private void BUT_center_on_mav_Click(object sender, EventArgs e)
-        {
-            double lat = MainV2.comPort.MAV.cs.lat;
-            double lng = MainV2.comPort.MAV.cs.lng;
-
-            if (lat != 0 || lng != 0)
-            {
-                MainMap.Position = new PointLatLng(lat, lng);
-            }
         }
 
         private void gDALOpacityToolStripMenuItem_Click(object sender, EventArgs e)
@@ -9326,6 +8771,7 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
                         Application.DoEvents();
                         if (progressBarInjectCustomMap.Value < progressBarInjectCustomMap.Maximum)
                             progressBarInjectCustomMap.Value++;
+                        mapOverlay.Repaint();
                         if (tilesCount.ContainsKey(zoom))
                             tilesCount[zoom]++;
                         else

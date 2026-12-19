@@ -11,6 +11,9 @@ using OSDConfigurator.GUI;
 using System.Text.RegularExpressions;
 using System.Collections.Concurrent;
 using System.Threading;
+using System.Threading.Tasks;
+using System.Reflection;
+using log4net;
 using static MAVLink;
 using OSDConfigurator;
 using OSDConfigurator.GUI.Osd56ItemsSetup;
@@ -20,6 +23,8 @@ namespace MissionPlanner.GCSViews.ConfigurationView
 {
     public partial class ConfigOSD : MyUserControl, IActivate, IDeactivate
     {
+        private static readonly ILog log = LogManager.GetLogger(MethodBase.GetCurrentMethod().DeclaringType);
+
         [DebuggerDisplay("{Name}: {Value}")]
         public class OSDSetting : IOSDSetting
         {
@@ -64,11 +69,30 @@ namespace MissionPlanner.GCSViews.ConfigurationView
         }
 
         private IList<OSDSetting> osdSettings;
+        private OsdItemCaptionProvider captions;
 
         public ConfigOSD()
         {
             InitializeComponent();
 
+            // each change written as it is made; off, they wait for Write
+            cbAutoWriteOnLeave.Text = "Write changes live";
+            cbAutoWriteOnLeave.CheckedChanged += (s, e) =>
+            {
+                if (cbAutoWriteOnLeave.Checked && osdSettings != null)
+                    foreach (var setting in osdSettings.Where(a => a.Changed))
+                        WriteLive(setting);
+            };
+
+            // over the tabs, so it docks first: the last one added. From the left Refresh, Write, Discard Changes and Write
+            // changes live, and screens 5 and 6's at the right
+            var bar = new ToolBarRow { Dock = DockStyle.Top };
+            bar.AddSettings(ToolBarRow.Button(btnRefreshParameters), ToolBarRow.Button(btnWrite), ToolBarRow.Button(btnDiscardChanges),
+                ToolBarRow.Tick(cbAutoWriteOnLeave));
+            bar.AddButtons(btnOsd56ItemsSetup);
+            Controls.Add(bar);
+
+            osdUserControl.ParametersShown += ReadSlotNames;
             btnWrite.Click += (s, e) => WriteParameters(silent: false);
             btnDiscardChanges.Click += (s, e) => DiscardChanges();
             btnRefreshParameters.Click += (s, e) => RefreshParameters();
@@ -79,7 +103,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
         {
             if (MainV2.comPort.BaseStream == null || !MainV2.comPort.BaseStream.IsOpen)
             {
-                CustomMessageBox.Show("Your are not connected", Strings.ERROR);
+                CustomMessageBox.Show(Strings.PleaseConnect, Strings.ERROR);
                 return false;
             }
 
@@ -93,6 +117,8 @@ namespace MissionPlanner.GCSViews.ConfigurationView
 
             // Get Parameters Names assigned to OSD5/6 Items
             var assignedFunctions = GetOsdSlotInfoWithDialog();
+            if (assignedFunctions == null)
+                return;
 
             // Create a OSD5/6 config from parameters
             var parameters = GetOSDSettings().ToList<IOSDSetting>();
@@ -201,7 +227,32 @@ namespace MissionPlanner.GCSViews.ConfigurationView
 
             dialog.RunBackgroundOperationAsync();
 
-            return result;
+            return dialog.doWorkArgs.CancelRequested ? null : result;
+        }
+
+        /// <summary>
+        /// The parameters on screens 5 and 6, which the vehicle is asked for as one of them is first opened. The screens are
+        /// there meanwhile, and say which they are as it has answered.
+        /// </summary>
+        private async void ReadSlotNames()
+        {
+            var asking = captions;
+            if (asking.Asked || MainV2.comPort.BaseStream == null || !MainV2.comPort.BaseStream.IsOpen)
+                return;
+
+            asking.Asked = true;
+            try
+            {
+                asking.SlotNames = await Task.Run(() => OsdTuningSlotGetter.LoadAll(1, CancellationToken.None));
+            }
+            catch (Exception ex)
+            {
+                log.Error(ex);
+                return;
+            }
+
+            if (!IsDisposed)
+                osdUserControl.Redraw();
         }
 
         private static IEnumerable<OSDSetting> GetOSDSettings()
@@ -219,26 +270,61 @@ namespace MissionPlanner.GCSViews.ConfigurationView
         public void Activate()
         {
             osdSettings = GetOSDSettings().ToList();
+            foreach (var setting in osdSettings)
+                setting.Updated += s =>
+                {
+                    ShowChanges();
+                    if (cbAutoWriteOnLeave.Checked)
+                        WriteLive((OSDSetting) s);
+                };
 
-            var osdTuningSlotCaptionsLazy
-                = new Lazy<ICollection<(byte Screen, byte Index, string Name)>>(() => GetOsdSlotInfoWithDialog());
-
-            osdUserControl.CaptionProvider = new OsdItemCaptionProvider(osdTuningSlotCaptionsLazy);
+            captions = new OsdItemCaptionProvider { CaptionMode = captions?.CaptionMode ?? CaptionModes.Realistic };
+            osdUserControl.CaptionProvider = captions;
+            osdUserControl.ParameterOf = captions.ParameterOf;
 
             osdUserControl.ApplySettings(osdSettings.ToList<IOSDSetting>());
+
+            btnOsd56ItemsSetup.Visible = osdSettings.Any(s => s.Name.StartsWith("OSD5_") || s.Name.StartsWith("OSD6_"));
+            ShowChanges();
 
             MissionPlanner.Utilities.ThemeManager.ApplyThemeTo(this);
         }
 
+        // there is something to write, or to take back
+        private void ShowChanges()
+        {
+            btnWrite.Enabled = btnDiscardChanges.Enabled = osdSettings.Any(s => s.Changed);
+        }
+
         public void Deactivate()
         {
+            // what is still held back goes now
             if (cbAutoWriteOnLeave.Checked)
-                WriteParameters(silent: true);
+                ParamWriteQueue.Flush();
+        }
+
+        // written in the background, a moment after the last change, so dragging an item writes only where it stops; a failure
+        // is said by the queue, and the setting stays changed
+        private void WriteLive(OSDSetting setting)
+        {
+            if (MainV2.comPort.BaseStream == null || !MainV2.comPort.BaseStream.IsOpen)
+                return;
+
+            var value = setting.Value;
+            ParamWriteQueue.Write(setting.Name, value, done =>
+            {
+                // not where it has changed again since
+                if (!done || setting.Value != value)
+                    return;
+                setting.ClearChanged();
+                if (!IsDisposed)
+                    ShowChanges();
+            }, 400);
         }
 
         private void DiscardChanges()
         {
-            if ((int)DialogResult.OK == CustomMessageBox.Show("Are you sure?", MessageBoxButtons: MessageBoxButtons.OKCancel))
+            if ((int)DialogResult.OK == CustomMessageBox.Show("Put back what the vehicle has?", MessageBoxButtons: MessageBoxButtons.OKCancel))
             {
                 foreach (var p in osdSettings)
                     p.DiscardChange();
@@ -250,7 +336,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
             if (!osdSettings.Any(o => o.Changed))
             {
                 if (!silent)
-                    CustomMessageBox.Show("No Changes to Write!");
+                    CustomMessageBox.Show("There are no changes to write.");
 
                 return;
             }
@@ -291,6 +377,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
             };
 
             dialog.RunBackgroundOperationAsync();
+            ShowChanges();
 
             if (!silent && null != failed)
             {
@@ -330,13 +417,20 @@ namespace MissionPlanner.GCSViews.ConfigurationView
 
     public class OsdItemCaptionProvider : IItemCaptionProvider
     {
-        private readonly Lazy<ICollection<(byte Screen, byte Index, string Name)>> osdTuningSlotCaptionsLazy;
-
         public CaptionModes CaptionMode { get; set; }
 
-        public OsdItemCaptionProvider(Lazy<ICollection<(byte Screen, byte Index, string Name)>> osdTuningSlotCaptionsLazy)
+        /// <summary>The parameters on screens 5 and 6, or null until the vehicle has said.</summary>
+        public ICollection<(byte Screen, byte Index, string Name)> SlotNames { get; set; }
+
+        /// <summary>Whether it has been asked for them.</summary>
+        public bool Asked { get; set; }
+
+        /// <summary>The parameter an item of screens 5 and 6 is for; empty for none, null while it isn't known.</summary>
+        public string ParameterOf(OSDItem item)
         {
-            this.osdTuningSlotCaptionsLazy = osdTuningSlotCaptionsLazy;
+            if (SlotNames == null || !item.Options.First().Name.TryParseScreenAndIndex(out byte screen, out byte index))
+                return null;
+            return SlotNames.FirstOrDefault(o => o.Screen == screen && o.Index == index).Name ?? "";
         }
 
         public string GetItemCaption(OSDItem item, out int xOffset)
@@ -351,8 +445,8 @@ namespace MissionPlanner.GCSViews.ConfigurationView
             {
                 xOffset = 0;
 
-                return osdTuningSlotCaptionsLazy.Value.FirstOrDefault(o => o.Screen == screen && o.Index == index).Name
-                       ?? $"{item.Name} (NOT SET)";
+                var parameter = ParameterOf(item);
+                return parameter == null ? item.Name : parameter.Length == 0 ? $"{item.Name} (NOT SET)" : parameter;
             }
             else
                 return GetCommonCaption(item, out xOffset);

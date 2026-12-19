@@ -16,6 +16,21 @@ namespace MissionPlanner.ArduPilot
     {
         public GMapOverlay overlay = new GMapOverlay("WPOverlay");
 
+        // red over any map, which shows through
+        private static readonly Color ExclusionFill = Color.FromArgb(80, 255, 0, 0);
+
+        /// <summary>
+        /// The marker at a fence's corner or circle's center, which the app makes the dot of its maps' polygons; without one,
+        /// Google's blue pin. Its fence return point stays a pin of its own.
+        /// </summary>
+        public static Func<PointLatLng, GMapMarker> FenceCorner { get; set; }
+
+        /// <summary>
+        /// Whether a fence's corners and its circles' centers have markers, as on PLAN, which edits them: without, a fence is
+        /// its outlines and circles alone, as the DATA map shows it.
+        /// </summary>
+        public bool FenceCorners { get; set; } = true;
+
         /// <summary>
         /// list of points as per the mission
         /// </summary>
@@ -316,8 +331,8 @@ namespace MissionPlanner.ArduPilot
                     addpolygonmarker((a + 1).ToString(), item.lng, item.lat,null, Color.Red, 0, MAVLink.MAV_MISSION_TYPE.FENCE);
                     if (fencepoly.Points.Count == item.p1)
                     {
-                        fencepoly.Fill = new SolidBrush(Color.FromArgb(30, 255, 0, 0));
-                        fencepoly.Stroke = Pens.Red;
+                        fencepoly.Fill = new SolidBrush(ExclusionFill);
+                        fencepoly.Stroke = new Pen(Color.Red, 2);
                         overlay.Polygons.Add(fencepoly);
                         fencepoly = null;
                     }
@@ -326,7 +341,7 @@ namespace MissionPlanner.ArduPilot
                 {
                     pointlist.Add(new PointLatLngAlt(item.lat, item.lng, 0, (a + 1).ToString()));
                     addpolygonmarker((a + 1).ToString(), item.lng, item.lat,
-                        null, Color.Red, item.p1, MAVLink.MAV_MISSION_TYPE.FENCE, Color.FromArgb(30, 255, 0, 0));
+                        null, Color.Red, item.p1, MAVLink.MAV_MISSION_TYPE.FENCE, ExclusionFill);
                 }
                 else if (command == (ushort)MAVLink.MAV_CMD.FENCE_CIRCLE_INCLUSION) // fence
                 {
@@ -354,7 +369,7 @@ namespace MissionPlanner.ArduPilot
                 {
                     pointlist.Add(new PointLatLngAlt(item.lat, item.lng, 0, (a + 1).ToString()));
                     addpolygonmarker((a + 1).ToString(), item.lng, item.lat,
-                        null, Color.Orange, 0, MAVLink.MAV_MISSION_TYPE.FENCE);
+                        null, Color.Orange, 0, MAVLink.MAV_MISSION_TYPE.FENCE, name: "Fence return point");
                 }
                 else if (command == (ushort)MAVLink.MAV_CMD.RALLY_POINT) // rally
                 {
@@ -400,7 +415,7 @@ namespace MissionPlanner.ArduPilot
         /// <param name="lat"></param>
         /// <param name="alt"></param>
         /// <param name="color"></param>
-        private void addpolygonmarker(string tag, double lng, double lat, double? alt, Color? color, double wpradius, MAVLink.MAV_MISSION_TYPE type = MAVLink.MAV_MISSION_TYPE.MISSION, Color? fillcolor = null)
+        private void addpolygonmarker(string tag, double lng, double lat, double? alt, Color? color, double wpradius, MAVLink.MAV_MISSION_TYPE type = MAVLink.MAV_MISSION_TYPE.MISSION, Color? fillcolor = null, string name = null)
         {
             try
             {
@@ -418,7 +433,13 @@ namespace MissionPlanner.ArduPilot
                 }
                 else if (type == MAVLink.MAV_MISSION_TYPE.FENCE)
                 {
-                    m = new GMarkerGoogle(point, GMarkerGoogleType.blue_dot);
+                    m = name == null && FenceCorner != null ? FenceCorner(point)
+                        : new GMarkerGoogle(point, name == null ? GMarkerGoogleType.blue_dot : GMarkerGoogleType.red);
+                    if (name != null)
+                    {
+                        m.ToolTipMode = MarkerTooltipMode.OnMouseOver;
+                        m.ToolTipText = name;
+                    }
                     m.Tag = tag;
                 }
                 else if (type == MAVLink.MAV_MISSION_TYPE.RALLY)
@@ -446,6 +467,19 @@ namespace MissionPlanner.ArduPilot
                     {
                         mBorders.FillColor = fillcolor.Value;
                     }
+                }
+
+                // the outline alone, but for a circle's circle
+                if (type == MAVLink.MAV_MISSION_TYPE.FENCE && name == null && !FenceCorners)
+                {
+                    if (wpradius > 0)
+                    {
+                        mBorders.InnerMarker = null;
+                        mBorders.IsHitTestVisible = false;
+                        overlay.Markers.Add(mBorders);
+                    }
+
+                    return;
                 }
 
                 overlay.Markers.Add(m);
