@@ -34,30 +34,19 @@ Click on a waypoint to go there is off until turned on in the 2D Map Settings. V
 
 # DHH Panel
 
-A **DHH** tab in the Flight Data screen (first under the HUD until you move it; a tab order you saved is kept), driven by an aircraft profile:
+A **DHH** tab in the Flight Data screen (a plugin tab, at the end of the HUD's tabs until you move it), driven by an aircraft profile. It only reads telemetry and sends nothing to the vehicle:
 
-- **Aircraft profiles.** Each aircraft is a folder with its operator modes, preflight checklist,
-  warning limits and parameter preset. The profile matching the connected vehicle is picked
+- **Aircraft profiles.** Each aircraft is a folder with its preflight checklist and
+  warning limits. The profile matching the connected vehicle is picked
   automatically; it can also be chosen by hand. No profile ships with the application yet: put
-  one in `<data folder>\dhh-aircraft\<id>\`. Without a profile the tab says so, and Apply preset
-  stays disabled. The tab can read profiles from any folder you choose ("Chọn thư mục...", remembered per
+  one in `<data folder>\dhh-aircraft\<id>\`. Without a profile the tab says so. The tab can read profiles from any folder you choose ("Chọn thư mục...", remembered per
   computer; "Mặc định" goes back to the default). A chosen folder that is gone shows in red with no
   profiles. A profile without `match.firmware` or `match.requireParams` is skipped with a note.
   The folder can only be changed while the vehicle is disarmed. The optional `flightStatus` key of `profile.json` is shown above `status`.
-- **VTOL status.** Multicopter / fixed-wing / transition state, landed state, mode, airspeed against
-  the minimum airspeed, low-airspeed and Q_ASSIST warnings.
-- **Operator mode buttons.** Large buttons for the profile's modes only; VTOL and fixed-wing modes in
-  different colours; risky changes ask for confirmation and the result is confirmed from telemetry.
-- **Preflight checklist.** Automatic checks (link, profile, parameters, GPS, EKF, battery, airspeed
-  sensor, vibration, PreArm) plus manual items. ARM is only available when everything passes,
-  including the selected profile matching the vehicle, even if the profile's checklist omits that item;
-  manual ticks reset after every flight and on disconnect.
-- **Parameter check.** Compares the vehicle with the profile's preset, shows each difference and can
-  write the preset (never while armed) after listing every change. Parameters the vehicle does not list
-  (for example BATT_FS_* while BATT_MONITOR is 0) are written by name too, in one batch. After writing,
-  the value the vehicle holds is compared with the preset; the result separates parameters the vehicle
-  refuses (read-only), never accepted (not on this firmware, or needs its feature enabled or a reboot,
-  then apply again), or keeps at another value.
+- **Preflight checklist.** Automatic checks (link, profile, GPS, EKF, battery, airspeed
+  sensor, vibration, PreArm) plus manual items, each shown as pass or fail, and a total "Checklist: ĐẠT" /
+  "Checklist: CHƯA ĐẠT" that needs every item to pass, including the selected profile matching the vehicle, even
+  if the profile's checklist omits that item; manual ticks reset after every flight and on disconnect.
 
 ---
 

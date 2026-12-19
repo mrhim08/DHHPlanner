@@ -1,6 +1,6 @@
 ﻿#if !LIB
 // DHHPanel - built-in DHHPlanner plugin, compiled into MissionPlanner.exe (found by PluginLoader.InitPlugin "self"). Desktop only (guarded by !LIB).
-// Tab "DHH" trong Flight Data: trang thai VTOL, nut mode, checklist truoc bay, ARM/DISARM, kiem tra/ap preset tham so.
+// Tab "DHH" trong Flight Data: ho so may bay va checklist truoc bay (chi doc telemetry, khong gui lenh nao toi may bay).
 // Doc ho so may bay tu thu muc do nguoi dung chon (luu theo ten may), mac dinh <UserDataDir>\dhh-aircraft\*\profile.json hoac <RunningDir>\dhh-aircraft\ (di kem ung dung).
 //
 // Quy tac EKF (check "ekf"): dat khi da nhan EKF_STATUS_REPORT (cs.ekfflags != 0) va cs.ekfstatus < 0.5.
@@ -16,7 +16,6 @@ using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using MissionPlanner;
-using MissionPlanner.ArduPilot;
 using MissionPlanner.Controls;
 using MissionPlanner.Utilities;
 using Newtonsoft.Json.Linq;
@@ -56,7 +55,6 @@ namespace DHH.Planner
                 // Plugin nap sau khi FlightData da dung tab: dung lai danh sach tab hien thi tu TabListOriginal (khong Insert truc tiep -> khong trung tab)
                 RefreshFlightDataTabs();
 
-                ui.AfterThemed();
                 ui.LoadProfilesSafe();
             }
             catch (Exception ex)
@@ -106,12 +104,6 @@ namespace DHH.Planner
 
     // ------------------------------------------------------------------ du lieu
 
-    internal class ModeDef
-    {
-        public string Mode, Label, Group;
-        public bool Confirm;
-    }
-
     internal class CheckItem
     {
         public string Id, Type, Check, Text;
@@ -121,7 +113,7 @@ namespace DHH.Planner
 
     internal class Profile
     {
-        public string Id, Name, Description, Status, FlightStatus = "", Dir, Firmware;
+        public string Id, Name, Description, Status, FlightStatus = "", Firmware;
         // flightStatus (neu co) truoc, roi status; chi de hien thi
         public string StatusText
         {
@@ -141,11 +133,8 @@ namespace DHH.Planner
             }
         }
         public Dictionary<string, double> RequireParams = new Dictionary<string, double>();
-        public List<ModeDef> Modes = new List<ModeDef>();
         public List<CheckItem> Items = new List<CheckItem>();
-        public Dictionary<string, double> Preset = new Dictionary<string, double>();
-        public string[] AirspeedMinParam = new string[0];
-        public double AirspeedWarnMargin = 2, CellCount = 1, CellWarnV = 3.6, MinSats = 10, MaxHdop = 1.2, MaxVibe = 30;
+        public double CellCount = 1, CellWarnV = 3.6, MinSats = 10, MaxHdop = 1.2, MaxVibe = 30;
         public override string ToString() { return string.IsNullOrEmpty(Name) ? Id : Name; }
 
         public static Profile Load(string profileJsonPath)
@@ -153,7 +142,6 @@ namespace DHH.Planner
             var dir = Path.GetDirectoryName(profileJsonPath);
             var o = JObject.Parse(File.ReadAllText(profileJsonPath, Encoding.UTF8));
             var p = new Profile();
-            p.Dir = dir;
             p.Id = (string)o["id"] ?? Path.GetFileName(dir);
             p.Name = (string)o["name"] ?? p.Id;
             p.Description = (string)o["description"] ?? "";
@@ -168,32 +156,15 @@ namespace DHH.Planner
                     foreach (var kv in rp)
                         p.RequireParams[kv.Key] = (double)kv.Value;
             }
-            var modes = o["operatorModes"] as JArray;
-            if (modes != null)
-                foreach (JObject mo in modes.OfType<JObject>())
-                    p.Modes.Add(new ModeDef
-                    {
-                        Mode = (string)mo["mode"],
-                        Label = (string)mo["label"] ?? (string)mo["mode"],
-                        Group = (string)mo["group"] ?? "fw",
-                        Confirm = mo["confirm"] != null && (bool)mo["confirm"]
-                    });
             var lim = o["limits"] as JObject;
             if (lim != null)
             {
-                var names = lim["airspeedMinParam"] as JArray;
-                if (names != null) p.AirspeedMinParam = names.Select(t => (string)t).ToArray();
-                p.AirspeedWarnMargin = D(lim, "airspeedWarnMargin", p.AirspeedWarnMargin);
                 p.CellCount = D(lim, "batteryCellCount", p.CellCount);
                 p.CellWarnV = D(lim, "batteryCellWarnV", p.CellWarnV);
                 p.MinSats = D(lim, "minSats", p.MinSats);
                 p.MaxHdop = D(lim, "maxHdop", p.MaxHdop);
                 p.MaxVibe = D(lim, "maxVibe", p.MaxVibe);
             }
-
-            var presetRel = (string)o["paramPreset"];
-            if (!string.IsNullOrEmpty(presetRel))
-                p.Preset = ParamFile.loadParamFile(Path.Combine(dir, presetRel));
 
             var clRel = (string)o["checklist"];
             if (!string.IsNullOrEmpty(clRel))
@@ -233,38 +204,23 @@ namespace DHH.Planner
         }
     }
 
-    internal class ParamRow
-    {
-        public string Name;          // ten hien thi (ten trong preset)
-        public string VehicleName;   // ten thuc te tren may bay (co the la alias), null neu thieu
-        public double PresetValue;
-        public double? VehicleValue;
-        public bool Ok;
-        public string Status;
-    }
-
     // Anh chup bat bien (theo quy uoc: chi gan truoc khi cong bo) cua trang thai, tao o thread nen.
     internal class Snapshot
     {
         public Profile Profile;
         public bool Connected, Fresh, Armed, PrearmOk, PrearmSeen, VibeSeen, HasAirspeed, HardOk;
         public bool Live { get { return Connected && Fresh; } }
-        public List<ParamRow> ReqRows = new List<ParamRow>();
-        public byte SysId, CompId;
-        public string Firmware = "", Mode = "";
-        public byte VtolState, LandedState;
-        public double Airspeed, MinAirspeed = double.NaN;   // m/s
+        public byte SysId;
+        public string Firmware = "";
+        public double Airspeed;   // m/s
         public double GpsFix, Sats, Hdop, BattV, EkfStatus, VibeMax;
         public bool EkfSeen;
-        public string AssistMsg;
         public int ParamCount;
         public Profile AutoProfile;   // matched profile itself (not an index: the list can be replaced meanwhile)
-        public HashSet<string> Modes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        public List<ParamRow> Rows = new List<ParamRow>();
         public bool[] AutoOk = new bool[0];
         public string[] AutoDetail = new string[0];
         public bool ProfileMatch;
-        public bool AirspeedWarn;
+        public int Tick;   // Environment.TickCount when the snapshot was built
     }
 
     // ------------------------------------------------------------------ UI
@@ -272,8 +228,6 @@ namespace DHH.Planner
     internal class DHHControl : UserControl
     {
         private static readonly Color ColVtol = Color.FromArgb(0, 105, 180);
-        private static readonly Color ColFw = Color.FromArgb(46, 125, 50);
-        private static readonly Color ColActive = Color.FromArgb(255, 193, 7);
         private static readonly Color ColOk = Color.FromArgb(40, 180, 70);
         private static readonly Color ColBad = Color.FromArgb(230, 60, 50);
         private static readonly Color ColDisabled = Color.FromArgb(90, 90, 90);
@@ -289,7 +243,6 @@ namespace DHH.Planner
         private volatile Profile current;
         private Snapshot last;
         private bool userOverride, lastConnected, lastArmed, chosen;
-        private volatile bool busy;
         private int lastApplyTick;
         private System.Windows.Forms.Timer staleTimer;
         // dang ky VIBRATION / theo doi ket noi (bao ve boi subLock)
@@ -299,19 +252,15 @@ namespace DHH.Planner
         private bool wasLive;
         private volatile bool vibeSeen;
         private volatile int vibeTick;
-        private string signature = "";
         private string loadErrors = "";
         private ProfileFolder.Choice folder = new ProfileFolder.Choice { Folder = "" };
 
         private ComboBox cmbProfile;
-        private Label lblConn, lblProfileInfo, lblMsg, lblFolder;
+        private Label lblConn, lblProfileInfo, lblMsg, lblFolder, lblChecklist;
         private Button btnFolder, btnFolderDefault, btnFolderReload;
-        private Label lblVtol, lblLanded, lblMode, lblAirspeed, lblWarn, lblAssist;
-        private FlowLayoutPanel modePanel, checkPanel;
-        private readonly List<Button> modeButtons = new List<Button>();
+        private FlowLayoutPanel checkPanel;
         private readonly Dictionary<CheckItem, Control> itemControls = new Dictionary<CheckItem, Control>();
-        private Button btnArm, btnDisarm, btnReset, btnRecheck, btnApply;
-        private ListView lvParams;
+        private Button btnReset;
         private FlowLayoutPanel root;
 
         public DHHControl()
@@ -327,6 +276,7 @@ namespace DHH.Planner
                     if (IsDisposed) return;
                     if (last != null) ApplyGating(last);
                     else UpdateFolderUi();
+                    RefreshChecklist();   // a stale snapshot must turn the label to CHƯA ĐẠT
                 });
                 staleTimer.Start();
             }
@@ -459,80 +409,23 @@ namespace DHH.Planner
             gh.Controls.Add(fh);
             root.Controls.Add(gh);
 
-            // VTOL
-            var gv = Group("Trạng thái VTOL");
-            var fv = Flow(FlowDirection.TopDown);
-            lblVtol = Lbl("KHÔNG RÕ", 28, true);
-            lblLanded = Lbl("Landed: -", 11, false);
-            lblMode = Lbl("Mode: -", 11, false);
-            lblAirspeed = Lbl("Airspeed: -", 11, false);
-            lblWarn = Lbl("", 12, true);
-            lblWarn.ForeColor = ColBad;
-            lblWarn.Visible = false;
-            lblAssist = Lbl("", 11, true);
-            lblAssist.ForeColor = Color.DarkOrange;
-            lblAssist.Visible = false;
-            foreach (var c in new Control[] { lblVtol, lblLanded, lblMode, lblAirspeed, lblWarn, lblAssist }) fv.Controls.Add(c);
-            gv.Controls.Add(fv);
-            root.Controls.Add(gv);
-
-            // Mode
-            var gm = Group("Chuyển mode");
-            modePanel = Flow(FlowDirection.LeftToRight);
-            gm.Controls.Add(modePanel);
-            root.Controls.Add(gm);
-
             // Checklist
             var gc = Group("Checklist trước bay");
             var fc = Flow(FlowDirection.TopDown);
+            lblChecklist = Lbl("Checklist: CHƯA ĐẠT", 12, true);
             checkPanel = Flow(FlowDirection.TopDown);
             var arow = Flow(FlowDirection.LeftToRight);
-            btnArm = Btn("ARM", 130, 48);
-            btnDisarm = Btn("DISARM", 130, 48);
             btnReset = Btn("Đặt lại", 110, 48);
-            btnArm.Click += H("arm", OnArm);
-            btnDisarm.Click += H("disarm", OnDisarm);
             btnReset.Click += H("reset", ResetManual);
-            arow.Controls.Add(btnArm);
-            arow.Controls.Add(btnDisarm);
             arow.Controls.Add(btnReset);
+            fc.Controls.Add(lblChecklist);
             fc.Controls.Add(checkPanel);
             fc.Controls.Add(arow);
             gc.Controls.Add(fc);
             root.Controls.Add(gc);
 
-            // Param
-            var gp = Group("Kiểm tra tham số");
-            var fp = Flow(FlowDirection.TopDown);
-            lvParams = new ListView();
-            lvParams.View = View.Details;
-            lvParams.FullRowSelect = true;
-            lvParams.GridLines = true;
-            lvParams.Size = new Size(550, 240);
-            lvParams.Columns.Add("Tham số", 170);
-            lvParams.Columns.Add("Preset", 90);
-            lvParams.Columns.Add("Máy bay", 90);
-            lvParams.Columns.Add("Trạng thái", 180);
-            var prow = Flow(FlowDirection.LeftToRight);
-            btnRecheck = Btn("Kiểm tra lại", 140, 40);
-            btnApply = Btn("Áp preset", 140, 40);
-            btnRecheck.Click += H("recheck", () => { signature = ""; SetMsg("Đã kiểm tra lại tham số.", false); });
-            btnApply.Click += H("apply", OnApplyPreset);
-            prow.Controls.Add(btnRecheck);
-            prow.Controls.Add(btnApply);
-            fp.Controls.Add(lvParams);
-            fp.Controls.Add(prow);
-            gp.Controls.Add(fp);
-            root.Controls.Add(gp);
-
             ResumeLayout(true);
             Resize += (s, e) => { };
-        }
-
-        public void AfterThemed()
-        {
-            // theme co the doi mau nut; cap nhat lai o vong UI tiep theo
-            signature = "";
         }
 
         // ---------- ho so
@@ -643,10 +536,10 @@ namespace DHH.Planner
             {
                 if (IsDisposed) return;
                 string head = r.SaveError == null ? "" : r.SaveError + "\r\n";
-                // The vehicle may have been armed (or a command started) during the read: keep the old profiles then.
-                if (everLoaded && !(ProfileFolder.CanChange(FolderArmed(true), busy)))
+                // The vehicle may have been armed during the read: keep the old profiles then.
+                if (everLoaded && !(ProfileFolder.CanChange(FolderArmed(true), false)))
                 {
-                    SetMsg(head + "Chưa áp dụng thư mục hồ sơ vì máy bay đang ARM hoặc đang có lệnh chạy. Hồ sơ cũ được giữ. Lựa chọn mới đã lưu, sẽ có hiệu lực khi bấm Nạp lại (sau khi DISARM) hoặc mở lại ứng dụng.", true);
+                    SetMsg(head + "Chưa áp dụng thư mục hồ sơ vì máy bay đang ARM. Hồ sơ cũ được giữ. Lựa chọn mới đã lưu, sẽ có hiệu lực khi bấm Nạp lại (sau khi DISARM) hoặc mở lại ứng dụng.", true);
                     return;
                 }
                 everLoaded = true;
@@ -671,7 +564,6 @@ namespace DHH.Planner
                     cmbProfile.SelectedIndex = -1;
                     ApplyProfile(null);
                 }
-                btnApply.Enabled = false;
                 if (loadErrors.Length > 0) SetMsg(head + loadErrors, true);
                 else SetMsg(head + "Đã nạp " + list.Count + " hồ sơ từ " + folder.Folder + ".", r.SaveError != null);
             }
@@ -711,7 +603,7 @@ namespace DHH.Planner
                 ? "Thư mục hồ sơ: " + folder.Folder + (folder.Custom ? "" : " (mặc định)") + (folder.Missing ? " - KHÔNG TỒN TẠI" : "")
                 : "Thư mục hồ sơ: đang xác định...";
             lblFolder.ForeColor = folder.Missing ? ColBad : ThemeManager.TextColor;
-            bool can = !loading && ProfileFolder.CanChange(FolderArmed(false), busy);
+            bool can = !loading && ProfileFolder.CanChange(FolderArmed(false), false);
             btnFolder.Enabled = can;
             btnFolderDefault.Enabled = can && folder.Custom;
             btnFolderReload.Enabled = can;
@@ -734,12 +626,6 @@ namespace DHH.Planner
             {
                 armedLatch = true;
                 SetMsg("Từ chối đổi thư mục hồ sơ: lần cuối thấy máy bay đang ARM. Kết nối lại để xác nhận đã DISARM, hoặc mở lại ứng dụng.", true);
-                UpdateFolderUi();
-                return false;
-            }
-            if (busy)
-            {
-                SetMsg("Từ chối đổi thư mục hồ sơ: đang có lệnh chạy.", true);
                 UpdateFolderUi();
                 return false;
             }
@@ -792,31 +678,17 @@ namespace DHH.Planner
         private void ApplyProfile(Profile p)
         {
             current = p;
-            btnArm.Enabled = false;
-            signature = "";
-            modeButtons.Clear();
-            modePanel.Controls.Clear();
             checkPanel.Controls.Clear();
             itemControls.Clear();
             if (p == null)
             {
                 lblProfileInfo.Text = "";
-                lvParams.Items.Clear();
+                RefreshChecklist();
                 return;
             }
 
             lblProfileInfo.Text = p.Description + (string.IsNullOrEmpty(p.StatusText) ? "" : "\r\n" + p.StatusText);
             lblProfileInfo.ForeColor = p.IsDraft ? ColBad : lblConn.ForeColor;
-
-            foreach (var m in p.Modes)
-            {
-                var b = Btn(m.Label, 130, 56);
-                b.Tag = m;
-                var md = m;
-                b.Click += H("mode " + m.Mode, () => OnMode(md));
-                modeButtons.Add(b);
-                modePanel.Controls.Add(b);
-            }
 
             foreach (var it in p.Items)
             {
@@ -833,26 +705,25 @@ namespace DHH.Planner
                     cb.MaximumSize = new Size(550, 0);
                     cb.Font = new Font("Segoe UI", 10);
                     cb.Margin = new Padding(4, 2, 4, 2);
-                    cb.CheckedChanged += H("manual", () => { btnArm.Enabled = false; });
+                    cb.CheckedChanged += H("manualChecked", RefreshChecklist);
                     c = cb;
                 }
                 c.Tag = it;
                 itemControls[it] = c;
                 checkPanel.Controls.Add(c);
             }
-            ThemeManager.ApplyThemeTo(modePanel);
             ThemeManager.ApplyThemeTo(checkPanel);
             ResetManual();
         }
 
         private void ResetManual()
         {
-            btnArm.Enabled = false;
             foreach (var kv in itemControls)
             {
                 var cb = kv.Value as CheckBox;
                 if (cb != null) cb.Checked = false;
             }
+            RefreshChecklist();
         }
 
         // ---------- Loop (thread nen)
@@ -874,14 +745,13 @@ namespace DHH.Planner
         private Snapshot EmptySnapshot(Profile prof)
         {
             var s = new Snapshot();
+            s.Tick = Environment.TickCount;
             s.Profile = prof;
             if (prof != null)
             {
                 s.AutoOk = new bool[prof.Items.Count];
                 s.AutoDetail = new string[prof.Items.Count];
                 for (int i = 0; i < s.AutoDetail.Length; i++) s.AutoDetail[i] = "lỗi đọc dữ liệu";
-                foreach (var kv in prof.Preset)
-                    s.Rows.Add(new ParamRow { Name = kv.Key, PresetValue = kv.Value, Status = "Chưa kết nối" });
             }
             return s;
         }
@@ -912,7 +782,7 @@ namespace DHH.Planner
             return true;
         }
 
-        // Theo doi vong doi ket noi "song" (mo cong + du lieu moi): dang ky VIBRATION, yeu cau EXTENDED_SYS_STATE.
+        // Theo doi vong doi ket noi "song" (mo cong + du lieu moi): dang ky VIBRATION.
         private void HandleLink(MAVLinkInterface com, bool live)
         {
             lock (subLock)
@@ -935,16 +805,6 @@ namespace DHH.Planner
                     }, sys, comp);
                 }
                 catch (Exception ex) { Log("subscribe VIBRATION", ex); }
-
-                // EXTENDED_SYS_STATE (245) 1 Hz de co vtol_state/landed_state; khong cho ack.
-                Task.Run(() =>
-                {
-                    try
-                    {
-                        com.doCommand(sys, comp, MAVLink.MAV_CMD.SET_MESSAGE_INTERVAL, 245f, 1000000f, 0f, 0f, 0f, 0f, 0f, false, null);
-                    }
-                    catch (Exception ex) { Log("SET_MESSAGE_INTERVAL", ex); }
-                });
             }
         }
 
@@ -975,6 +835,7 @@ namespace DHH.Planner
         private Snapshot BuildSnapshot(Profile prof)
         {
             var s = new Snapshot();
+            s.Tick = Environment.TickCount;
             s.Profile = prof;
             var com = MainV2.comPort;
             s.Connected = com != null && com.BaseStream != null && com.BaseStream.IsOpen;
@@ -988,12 +849,8 @@ namespace DHH.Planner
                 var cs = mav.cs;
                 s.Fresh = (DateTime.UtcNow - mav.lastvalidpacket).TotalSeconds < 2;
                 s.SysId = (byte)mav.sysid;
-                s.CompId = (byte)mav.compid;
                 s.Firmware = cs.firmware.ToString();
-                s.Mode = cs.mode ?? "";
                 s.Armed = cs.armed;
-                s.VtolState = cs.vtol_state;
-                s.LandedState = cs.landed_state;
                 double mult = CurrentState.multiplierspeed == 0 ? 1 : CurrentState.multiplierspeed;
                 s.Airspeed = cs.airspeed / mult;
                 s.GpsFix = cs.gpsstatus;
@@ -1009,28 +866,6 @@ namespace DHH.Planner
 
                 HandleLink(com, s.Live);
                 s.VibeSeen = vibeSeen && (Environment.TickCount - vibeTick) < 5000;
-
-                try
-                {
-                    foreach (var kv in MissionPlanner.ArduPilot.Common.getModesList(cs.firmware)) s.Modes.Add(kv.Value);
-                }
-                catch (Exception ex) { Log("getModesList", ex); }
-
-                try
-                {
-                    var msgs = cs.messages.ToArray();
-                    for (int i = msgs.Length - 1; i >= 0; i--)
-                    {
-                        var age = DateTime.Now - msgs[i].time;
-                        if (age.TotalSeconds > 10) break;
-                        if (msgs[i].message != null && msgs[i].message.IndexOf("assist", StringComparison.OrdinalIgnoreCase) >= 0)
-                        {
-                            s.AssistMsg = msgs[i].message;
-                            break;
-                        }
-                    }
-                }
-                catch (Exception ex) { Log("messages", ex); }
 
                 var pl = mav.param;
                 s.ParamCount = pl.Count;
@@ -1065,25 +900,6 @@ namespace DHH.Planner
 
             if (prof == null) return s;
 
-            if (s.Connected)
-            {
-                foreach (var n in prof.AirspeedMinParam)
-                {
-                    if (has(n)) { s.MinAirspeed = get(n); break; }
-                }
-                // vtol_state==0 (chua nhan EXTENDED_SYS_STATE): coi mode khong bat dau bang "Q" la FW
-                bool fwLike = s.VtolState == 4 ||
-                              (s.VtolState == 0 && s.Mode.Length > 0 && !s.Mode.StartsWith("Q", StringComparison.OrdinalIgnoreCase));
-                s.AirspeedWarn = s.Live && s.Armed && fwLike && !double.IsNaN(s.MinAirspeed)
-                                 && s.Airspeed < s.MinAirspeed + prof.AirspeedWarnMargin;
-            }
-
-            // param rows
-            foreach (var kv in prof.Preset)
-                s.Rows.Add(MakeRow(s, kv.Key, kv.Value, has, get));
-            foreach (var kv in prof.RequireParams)
-                s.ReqRows.Add(MakeRow(s, kv.Key, kv.Value, has, get));
-
             s.ProfileMatch = s.Live && s.ParamCount > 0 && MatchesProfile(prof, s.Firmware, s.ParamCount, has, get);
 
             // checklist tu dong
@@ -1100,28 +916,6 @@ namespace DHH.Planner
             // dieu kien cung, danh gia trong code ke ca khi checklist JSON bo sot
             s.HardOk = HardChecksOk(s, prof);
             return s;
-        }
-
-        private static ParamRow MakeRow(Snapshot s, string name, double want, Func<string, bool> has, Func<string, double> get)
-        {
-            var row = new ParamRow { Name = name, PresetValue = want };
-            if (!s.Connected) row.Status = "Chưa kết nối";
-            else if (!s.Fresh) row.Status = "Dữ liệu cũ";
-            else if (s.ParamCount == 0) row.Status = "Chưa tải tham số";
-            else
-            {
-                var vn = ResolveName(name, has);
-                if (vn == null) row.Status = "THIẾU trên máy bay";
-                else
-                {
-                    row.VehicleName = vn;
-                    row.VehicleValue = get(vn);
-                    row.Ok = Same(want, row.VehicleValue.Value);
-                    row.Status = row.Ok ? "OK" : "KHÁC";
-                    if (vn != name) row.Status += " (alias " + vn + ")";
-                }
-            }
-            return row;
         }
 
         internal static bool HardChecksOk(Snapshot s, Profile p)
@@ -1141,10 +935,6 @@ namespace DHH.Planner
                     ok = s.Live; if (!ok) d = s.Connected ? "MẤT TÍN HIỆU" : "chưa kết nối"; break;
                 case "profileMatch":
                     ok = s.ProfileMatch; if (!ok) d = "firmware/tham số không khớp hồ sơ (" + s.Firmware + ")"; break;
-                case "paramsMatchPreset":
-                    ok = s.Live && s.ParamCount > 0 && s.Rows.Count > 0 && s.Rows.All(r => r.Ok);
-                    if (!ok) d = s.Rows.Count(r => !r.Ok) + " tham số chưa khớp";
-                    break;
                 case "gps":
                     ok = s.Live && s.GpsFix >= 3 && s.Sats >= prof.MinSats && s.Hdop <= prof.MaxHdop;
                     if (!ok) d = string.Format(CultureInfo.InvariantCulture, "fix {0:0}, sats {1:0}, hdop {2:0.0}", s.GpsFix, s.Sats, s.Hdop);
@@ -1178,30 +968,6 @@ namespace DHH.Planner
 
         // ---------- cap nhat UI (thread UI)
 
-        private static string VtolText(byte v)
-        {
-            switch (v)
-            {
-                case 3: return "MC";
-                case 4: return "FW";
-                case 1: return "CHUYỂN SANG FW";
-                case 2: return "CHUYỂN SANG MC";
-                default: return "KHÔNG RÕ";
-            }
-        }
-
-        private static string LandedText(byte v)
-        {
-            switch (v)
-            {
-                case 1: return "Trên mặt đất";
-                case 2: return "Đang bay";
-                case 3: return "Đang cất cánh";
-                case 4: return "Đang hạ cánh";
-                default: return "Không rõ";
-            }
-        }
-
         // snapshot cuoi cung duoc ap dung khong qua 3 s
         private bool UiFresh
         {
@@ -1222,42 +988,35 @@ namespace DHH.Planner
             return true;
         }
 
-        // Dieu kien ARM: khong chi dua vao JSON.
-        private bool ArmReady(Snapshot s, bool ignoreBusy)
+        // Checklist dat: dieu kien cung dat, moi muc tu dong dat, moi o tay da tick (chi de hien thi, khong chan hanh dong nao).
+        // Freshness is measured from when the snapshot was built (s.Tick), not from when the UI applied it.
+        // A snapshot from the future (negative age) is not fresh either.
+        internal static bool ChecklistPass(Snapshot s, Profile current, bool allManualTicked, int nowTick)
         {
             var p = current;
             if (s == null || p == null || !ReferenceEquals(s.Profile, p)) return false;
-            if (!UiFresh || !s.Connected || !s.Fresh || s.Armed) return false;
+            int age = unchecked(nowTick - s.Tick);
+            if (!s.Connected || !s.Fresh || age < 0 || age > 3000) return false;
             if (p.Items.Count == 0 || !s.HardOk) return false;
-            if (!ignoreBusy && busy) return false;
             for (int i = 0; i < p.Items.Count; i++)
             {
                 if (p.Items[i].IsAuto && (i >= s.AutoOk.Length || !s.AutoOk[i])) return false;
             }
-            return AllManualTicked();
+            return allManualTicked;
+        }
+
+        // UI thread. Single place that writes the summary label.
+        private void RefreshChecklist()
+        {
+            if (lblChecklist == null || lblChecklist.IsDisposed) return;
+            bool pass = ChecklistPass(last, current, AllManualTicked(), Environment.TickCount);
+            lblChecklist.Text = pass ? "Checklist: ĐẠT" : "Checklist: CHƯA ĐẠT";
+            lblChecklist.ForeColor = pass ? ColOk : ColBad;
         }
 
         private void ApplyGating(Snapshot s)
         {
             bool ui = UiFresh;
-            bool live = s != null && s.Live && ui;
-            bool armReady = ArmReady(s, false);
-            btnArm.Enabled = armReady;
-            btnArm.BackColor = armReady ? ColOk : ColDisabled;
-            btnArm.ForeColor = Color.White;
-            btnDisarm.Enabled = live && s.Armed && !busy;
-            btnDisarm.BackColor = btnDisarm.Enabled ? ColBad : ColDisabled;
-            btnDisarm.ForeColor = Color.White;
-            btnApply.Enabled = live && !s.Armed && !busy && s.ParamCount > 0 && chosen;
-            foreach (var b in modeButtons)
-            {
-                var m = (ModeDef)b.Tag;
-                bool avail = live && s.Modes.Contains(m.Mode);
-                bool active = live && string.Equals(s.Mode, m.Mode, StringComparison.OrdinalIgnoreCase);
-                b.Enabled = avail && !busy;
-                b.BackColor = !avail ? ColDisabled : (active ? ColActive : (m.Group == "vtol" ? ColVtol : ColFw));
-                b.ForeColor = active ? Color.Black : Color.White;
-            }
             UpdateFolderUi();
             if (s != null && (!ui || (s.Connected && !s.Fresh)))
             {
@@ -1308,27 +1067,17 @@ namespace DHH.Planner
                         chosen = false;   // (a match left over from before a reload is ignored, not treated as "no match")
                     }
                 }
-                if (!ReferenceEquals(s.Profile, current)) return;
+                if (!ReferenceEquals(s.Profile, current))
+                {
+                    RefreshChecklist();   // last = s was set above: a snapshot of another profile must not leave "ĐẠT" on screen
+                    return;
+                }
 
                 var p = current;
                 lblConn.Text = s.Connected
                     ? "Đã kết nối - sysid " + s.SysId + " - " + s.Firmware + (p != null ? " - hồ sơ: " + p.Name : "") + (chosen ? "" : " (chưa khớp hồ sơ)")
                     : "Chưa kết nối";
                 lblConn.ForeColor = s.Connected ? ColOk : ColBad;
-
-                // VTOL
-                lblVtol.Text = s.Connected ? VtolText(s.VtolState) : "KHÔNG RÕ";
-                lblVtol.ForeColor = s.VtolState == 3 || s.VtolState == 2 ? ColVtol : (s.VtolState == 4 || s.VtolState == 1 ? ColFw : ColDisabled);
-                lblLanded.Text = "Landed: " + (s.Connected ? LandedText(s.LandedState) : "-");
-                lblMode.Text = "Mode: " + (s.Connected ? s.Mode : "-") + (s.Armed ? "   [ARMED]" : "");
-                lblAirspeed.Text = "Airspeed: " + s.Airspeed.ToString("0.0", CultureInfo.InvariantCulture) + " m/s   |   Min: "
-                                   + (double.IsNaN(s.MinAirspeed) ? "-" : s.MinAirspeed.ToString("0.0", CultureInfo.InvariantCulture) + " m/s");
-                lblWarn.Visible = s.AirspeedWarn;
-                if (s.AirspeedWarn)
-                    lblWarn.Text = "CẢNH BÁO: tốc độ gió " + s.Airspeed.ToString("0.0", CultureInfo.InvariantCulture)
-                                   + " m/s quá gần tốc độ tối thiểu " + s.MinAirspeed.ToString("0.0", CultureInfo.InvariantCulture) + " m/s ở chế độ FW!";
-                lblAssist.Visible = !string.IsNullOrEmpty(s.AssistMsg);
-                lblAssist.Text = s.AssistMsg == null ? "" : "Q_ASSIST: " + s.AssistMsg;
 
                 // checklist
                 if (p != null)
@@ -1353,288 +1102,14 @@ namespace DHH.Planner
                         }
                     }
                 }
+                RefreshChecklist();
                 ApplyGating(s);
-
-                // param list (chi dung lai khi noi dung doi)
-                var sig = new StringBuilder();
-                sig.Append(p == null ? "" : p.Id).Append('#').Append(s.ParamCount);
-                foreach (var r in s.Rows)
-                    sig.Append('|').Append(r.Name).Append(',').Append(r.VehicleValue.HasValue ? r.VehicleValue.Value.ToString("R", CultureInfo.InvariantCulture) : "-").Append(',').Append(r.Status);
-                if (sig.ToString() != signature)
-                {
-                    signature = sig.ToString();
-                    lvParams.BeginUpdate();
-                    lvParams.Items.Clear();
-                    foreach (var r in s.Rows)
-                    {
-                        var li = new ListViewItem(r.Name);
-                        li.SubItems.Add(r.PresetValue.ToString("0.####", CultureInfo.InvariantCulture));
-                        li.SubItems.Add(r.VehicleValue.HasValue ? r.VehicleValue.Value.ToString("0.####", CultureInfo.InvariantCulture) : "-");
-                        li.SubItems.Add(r.Status);
-                        li.ForeColor = r.Ok ? ColOk : ColBad;
-                        lvParams.Items.Add(li);
-                    }
-                    lvParams.EndUpdate();
-                }
             }
             catch (Exception ex)
             {
                 Log("UpdateUi", ex);
+                try { RefreshChecklist(); } catch (Exception ex2) { Log("UpdateUi/RefreshChecklist", ex2); }
             }
-        }
-
-        // ---------- hanh dong
-
-        private static string Num(double v)
-        {
-            return v.ToString("0.####", CultureInfo.InvariantCulture);
-        }
-
-        private DialogResult Ask(string text, string caption, bool warn)
-        {
-            return MissionPlanner.MsgBox.CustomMessageBox.Show(text, caption, MessageBoxButtons.YesNo,
-                warn ? MessageBoxIcon.Warning : MessageBoxIcon.Question);
-        }
-
-        private void OnMode(ModeDef m)
-        {
-            var s = last;
-            if (s == null || !s.Live || !UiFresh) { SetMsg("Từ chối: mất tín hiệu / dữ liệu cũ.", true); return; }
-            bool danger = m.Group == "fw" && s.Armed &&
-                          (s.VtolState == 3 || (s.Mode ?? "").StartsWith("Q", StringComparison.OrdinalIgnoreCase));
-            if (m.Confirm || danger)
-            {
-                string txt = danger
-                    ? "CẢNH BÁO: máy bay đang ARM ở chế độ VTOL (" + s.Mode + "). Chuyển sang " + m.Label + " (cánh bằng) có thể làm mất lực nâng. Tiếp tục?"
-                    : "Chuyển sang " + m.Label + "?";
-                if (Ask(txt, "Xác nhận mode", danger) != DialogResult.Yes) return;
-                var s2 = last;
-                if (s2 == null || !s2.Live || !UiFresh) { SetMsg("Từ chối: mất tín hiệu / dữ liệu cũ.", true); return; }
-            }
-            var sys = s.SysId; var comp = s.CompId; var mode = m.Mode;
-            SetMsg("Đang chuyển " + m.Label + "...", false);
-            Task.Run(() =>
-            {
-                try
-                {
-                    MainV2.comPort.setMode(sys, comp, mode);
-                    bool ok = false;
-                    for (int i = 0; i < 30 && !ok; i++)
-                    {
-                        System.Threading.Thread.Sleep(100);
-                        ok = string.Equals(MainV2.comPort.MAV.cs.mode, mode, StringComparison.OrdinalIgnoreCase);
-                    }
-                    if (ok) SetMsg("Đã chuyển sang " + m.Label + ".", false);
-                    else SetMsg("Đã gửi lệnh " + m.Label + " nhưng không xác nhận được mode mới.", true);
-                }
-                catch (Exception ex)
-                {
-                    Log("setMode", ex);
-                    SetMsg("Chuyển mode " + m.Label + " thất bại: " + ex.Message, true);
-                }
-            });
-        }
-
-        private void OnArm()
-        {
-            var s = last;
-            if (!ArmReady(s, false)) { SetMsg("Từ chối ARM: điều kiện chưa đạt.", true); return; }
-            busy = true;
-            ApplyGating(s);
-            try
-            {
-                if (Ask("ARM động cơ? Đảm bảo khu vực xung quanh an toàn.", "Xác nhận ARM", true) != DialogResult.Yes)
-                {
-                    busy = false;
-                    return;
-                }
-                var s2 = last;
-                if (!ArmReady(s2, true))
-                {
-                    busy = false;
-                    SetMsg("Từ chối ARM: điều kiện không còn đạt (tín hiệu/checklist thay đổi).", true);
-                    return;
-                }
-                DoArm(s2, true);
-            }
-            catch
-            {
-                busy = false;
-                throw;
-            }
-        }
-
-        private void OnDisarm()
-        {
-            var s = last;
-            if (s == null || !s.Live || !UiFresh || !s.Armed) { SetMsg("Từ chối DISARM: không có tín hiệu / không ở trạng thái ARM.", true); return; }
-            busy = true;
-            ApplyGating(s);
-            try
-            {
-                bool inAir = s.LandedState == 2;
-                string txt = inAir
-                    ? "CẢNH BÁO NGUY HIỂM: máy bay đang BAY (landed_state = IN_AIR). DISARM sẽ TẮT ĐỘNG CƠ và máy bay có thể RƠI. Chỉ làm khi thật sự khẩn cấp. Tiếp tục DISARM?"
-                    : "DISARM động cơ?";
-                if (Ask(txt, "Xác nhận DISARM", inAir) != DialogResult.Yes)
-                {
-                    busy = false;
-                    return;
-                }
-                var s2 = last;
-                if (s2 == null || !s2.Live || !UiFresh || !s2.Armed)
-                {
-                    busy = false;
-                    SetMsg("Từ chối DISARM: trạng thái đã thay đổi.", true);
-                    return;
-                }
-                DoArm(s2, false);
-            }
-            catch
-            {
-                busy = false;
-                throw;
-            }
-        }
-
-        private void DoArm(Snapshot s, bool arm)
-        {
-            var sys = s.SysId; var comp = s.CompId;
-            busy = true;
-            SetMsg(arm ? "Đang ARM..." : "Đang DISARM...", false);
-            Task.Run(() =>
-            {
-                try
-                {
-                    bool ok = MainV2.comPort.doARM(sys, comp, arm, false);   // khong bao gio force
-                    SetMsg(ok ? (arm ? "ARM thành công." : "DISARM thành công.") : (arm ? "ARM thất bại." : "DISARM thất bại."), !ok);
-                }
-                catch (Exception ex)
-                {
-                    Log("doARM", ex);
-                    SetMsg((arm ? "ARM" : "DISARM") + " lỗi: " + ex.Message, true);
-                }
-                finally { busy = false; }
-            });
-        }
-
-        private string ApplyRefusal(Snapshot s, Profile p)
-        {
-            if (s == null || p == null || !ReferenceEquals(s.Profile, p)) return "dữ liệu chưa sẵn sàng";
-            if (!s.Live || !UiFresh) return "mất tín hiệu / dữ liệu cũ";
-            if (s.Armed) return "máy bay đang ARM";
-            if (!chosen) return "chưa xác định được hồ sơ cho máy bay này (không tự khớp và chưa chọn tay)";
-            if (string.IsNullOrEmpty(p.Firmware) || !string.Equals(p.Firmware, s.Firmware, StringComparison.OrdinalIgnoreCase))
-                return "firmware máy bay (" + s.Firmware + ") không khớp hồ sơ (" + p.Firmware + ")";
-            if (s.ParamCount == 0) return "chưa tải tham số";
-            return null;
-        }
-
-        private void OnApplyPreset()
-        {
-            var s = last; var p = current;
-            var refusal = ApplyRefusal(s, p);
-            if (refusal != null) { SetMsg("Từ chối áp preset: " + refusal + ".", true); return; }
-
-            bool reqOnly = !s.ProfileMatch;
-            var src = reqOnly ? s.ReqRows : s.Rows;
-            var plan = PresetApply.Build(src.Select(r => new PresetApply.Item
-                { Name = r.Name, VehicleName = r.VehicleName, PresetValue = r.PresetValue, VehicleValue = r.VehicleValue, Ok = r.Ok }));
-            var todo = plan.Listed;
-            var byName = plan.ByName;
-            int total = todo.Count + byName.Count;
-            if (total == 0)
-            {
-                SetMsg("Không có tham số nào cần ghi.", false);
-                return;
-            }
-
-            var sb = new StringBuilder();
-            sb.AppendLine("Máy bay: sysid " + s.SysId + ", firmware " + s.Firmware);
-            sb.AppendLine("Hồ sơ: " + p + (string.IsNullOrEmpty(p.FlightStatus) && string.IsNullOrEmpty(p.Status) ? "" : "  [" + string.Join(" - ", new[] { p.FlightStatus, p.Status }.Where(t => !string.IsNullOrEmpty(t))) + "]"));
-            if (reqOnly)
-            {
-                sb.AppendLine();
-                sb.AppendLine("CẢNH BÁO: máy bay CHƯA khớp hồ sơ. Chỉ ghi các tham số điều kiện của hồ sơ.");
-                sb.AppendLine("Sau đó cần REBOOT máy bay, rồi bấm 'Áp preset' lần thứ hai để ghi phần còn lại.");
-            }
-            sb.AppendLine();
-            sb.AppendLine("Ghi " + total + " tham số (cũ → mới):");
-            foreach (var r in todo)
-                sb.AppendLine("  " + r.VehicleName + ": " + (r.VehicleValue.HasValue ? Num(r.VehicleValue.Value) : "-") + " → " + Num(r.PresetValue));
-            if (byName.Count > 0)
-            {
-                sb.AppendLine();
-                sb.AppendLine("Ghi theo tên (máy bay không liệt kê, có thể cần reboot hoặc bật tính năng liên quan mới có hiệu lực):");
-                foreach (var r in byName)
-                    sb.AppendLine("  " + r.Name + ": - → " + Num(r.PresetValue));
-            }
-
-            busy = true;
-            ApplyGating(s);
-            DialogResult ans;
-            try { ans = Ask(sb.ToString(), "Áp preset", true); }
-            catch (Exception ex) { Log("Ask apply", ex); ans = DialogResult.No; }
-            if (ans != DialogResult.Yes)
-            {
-                busy = false;
-                return;
-            }
-            var s2 = last;
-            var refusal2 = ApplyRefusal(s2, p);
-            if (refusal2 != null || !ReferenceEquals(s2, s) && s2.ProfileMatch != s.ProfileMatch)
-            {
-                busy = false;
-                SetMsg("Từ chối áp preset: " + (refusal2 ?? "trạng thái đã thay đổi") + ".", true);
-                return;
-            }
-
-            var sys = s.SysId; var comp = s.CompId;
-            SetMsg("Đang ghi " + total + " tham số...", false);
-            Task.Run(() =>
-            {
-                try
-                {
-                    // the value the vehicle holds now, null when it has no such parameter
-                    Func<string, double?> held = name =>
-                    {
-                        // MAVLinkParamList has ContainsKey and an indexer but no TryGetValue
-                        var list = MainV2.comPort.MAVlist[sys, comp].param;
-                        return list.ContainsKey(name) ? (double?)list[name].Value : null;
-                    };
-                    var res = PresetApply.Execute(plan,
-                        () => MainV2.comPort.MAV.cs.armed,
-                        (name, value) => MainV2.comPort.setParam(sys, comp, name, value, false) ? held(name) : null,
-                        // setParam refuses names not in the vehicle list: those go by PARAM_SET by name (ParamWriteByName), in one batch
-                        batch =>
-                        {
-                            var o = ParamWriteByName.Run(batch.ToDictionary(k => k.Key, k => k.Value),
-                                (b, passNo) => ParamWriteByName.WriteBatch(MainV2.comPort, sys, comp, b, passNo, () => false));
-                            var answer = new PresetApply.ByNameResult { Denied = o.Denied, NotAccepted = o.Missing };
-                            foreach (var name in o.Written)
-                            {
-                                var v = held(name);
-                                if (v.HasValue) answer.Written[name] = v.Value;   // no value on the list: not confirmed
-                            }
-                            return answer;
-                        },
-                        (name, ex) => Log("setParam " + name, ex));
-                    int okc = res.Ok, fail = res.Fail, reboot = res.NeedsReboot.Count;
-                    Func<string, List<string>, string> grp = (text, l) => l.Count > 0 ? " " + l.Count + " " + text + ": " + string.Join(", ", l) + "." : "";
-                    SetMsg("Áp preset xong: " + okc + " thành công, " + fail + " thất bại."
-                           + grp("tham số máy bay từ chối (chỉ đọc)", res.Denied)
-                           + grp("tham số máy bay không nhận (có thể firmware này không có, hoặc cần bật tính năng/reboot rồi áp lại)", res.NotAccepted)
-                           + grp("tham số máy bay giữ giá trị khác", res.Mismatch)
-                           + grp("tham số cần reboot máy bay để có hiệu lực", res.NeedsReboot)
-                           + (reqOnly && fail == 0 ? " Hãy REBOOT máy bay rồi áp preset lần nữa." : ""),
-                           fail > 0 || reboot > 0 || res.Denied.Count > 0 || res.NotAccepted.Count > 0 || res.Mismatch.Count > 0);
-                }
-                finally
-                {
-                    busy = false;
-                    PostUi(() => { signature = ""; });
-                }
-            });
         }
     }
 }

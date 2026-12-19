@@ -11,7 +11,7 @@ namespace MissionPlanner.Utilities.Tests
 {
     /// <summary>
     /// A plugin asking the FLY screen to save its tabs (saveTabControlActions) before the DHH tab is added must not
-    /// fix the order: at a first launch the DHH tab still comes first under the HUD, and a saved order is kept.
+    /// fix the order: at a first launch the DHH tab still comes last under the HUD, and a saved order is kept.
     /// The real FlightData method on an object not constructed, with its two tab strips and tab list set by reflection.
     /// </summary>
     [TestClass]
@@ -111,7 +111,7 @@ namespace MissionPlanner.Utilities.Tests
         }
 
         [TestMethod]
-        public void SavingBeforeTheDhhTabIsAddedLeavesItFirstUnderTheHudAndSetsTheOldList()
+        public void SavingBeforeTheDhhTabIsAddedLeavesItLastUnderTheHudAndSetsTheOldList()
         {
             List<TabPage> pages;
             var screen = Screen(new[] {"tabQuick", "tabActions"}, new[] {"tab3DMap"}, out pages);
@@ -122,7 +122,7 @@ namespace MissionPlanner.Utilities.Tests
             var names = pages.Select(a => a.Name).Concat(new[] {"tabDHH"}).ToList();
             var sides = ArrangeWith(names);
 
-            Assert.AreEqual("tabDHH", sides.Hud.FirstOrDefault(), "HUD tabs: " + string.Join(",", sides.Hud));
+            Assert.AreEqual("tabDHH", sides.Hud.LastOrDefault(), "HUD tabs: " + string.Join(",", sides.Hud));
             Assert.IsFalse(string.IsNullOrEmpty(Settings.Instance["tabcontrolactions"]),
                 "tabcontrolactions is empty after saveTabControlActions()");
         }

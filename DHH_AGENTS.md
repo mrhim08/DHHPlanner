@@ -36,15 +36,16 @@ the application self-update keys point at DHH.
 
 | Feature | Files |
 |---|---|
-| DHH panel (FlightData tab "DHH"): VTOL state, operator mode buttons, preflight checklist gating ARM, parameter-vs-preset check | `DHH/DHHPanel.cs` (compiled into the exe, desktop only) |
-| Aircraft profiles | Confirmed profiles: `DHH/dhh-aircraft/<id>/profile.json`, `checklist.json`, `params/*.param`, copied to the output as `dhh-aircraft\` (none yet); a folder of the same name in the user data dir overrides it. The DHH tab can read another folder instead (`ProfileFolder`, setting `dhh_profile_folder_<MACHINE>`, only `A-Z 0-9 _` because `Settings.Save` silently drops keys with other characters; read in the background; a chosen folder that is gone yields no profiles, never the default; changing it needs disarmed, not busy and not loading, and a last-seen-armed latch keeps it locked after the link is lost). Unconfirmed drafts (eCobra) live in `DHH/profiles-draft/<id>/`, are not packaged, and `Program.CleanupFiles` deletes an install's old `dhh-aircraft\ecobra`. Only move a profile into `DHH/dhh-aircraft/` once the design team confirms it, and then remove the eCobra delete block in `Program.CleanupFiles` |
+| DHH panel (FlightData tab "DHH"): the aircraft profile and its preflight checklist (pass/fail per item and a total); reads telemetry only, sends nothing to the vehicle | `DHH/DHHPanel.cs` (compiled into the exe, desktop only) |
+| Aircraft profiles | Confirmed profiles: `DHH/dhh-aircraft/<id>/profile.json`, `checklist.json`, `params/*.param`, copied to the output as `dhh-aircraft\` (none yet); a folder of the same name in the user data dir overrides it. The DHH tab can read another folder instead (`ProfileFolder`, setting `dhh_profile_folder_<MACHINE>`, only `A-Z 0-9 _` because `Settings.Save` silently drops keys with other characters; read in the background; a chosen folder that is gone yields no profiles, never the default; changing it is refused while a folder read is loading or while the vehicle is armed or was last seen armed, and a last-seen-armed latch keeps it locked after the link is lost). Unconfirmed drafts (eCobra) live in `DHH/profiles-draft/<id>/`, are not packaged, and `Program.CleanupFiles` deletes an install's old `dhh-aircraft\ecobra`. Only move a profile into `DHH/dhh-aircraft/` once the design team confirms it, and then remove the eCobra delete block in `Program.CleanupFiles` |
 
 ### DHH panel safety rules (do not weaken)
-- ARM is enabled only with a live link (packet < 2 s old), disarmed, every auto check passing,
-  every manual item ticked, and the built-in prearm/GPS/EKF/profile-match checks passing even if a profile's
-  checklist omits them. Unknown/no-data counts as fail. Never force-arm.
-- "Apply preset" refuses while armed, needs a firmware match and an explicitly matched or chosen
-  profile, and lists every `NAME: old -> new` before writing.
+- The tab sends no command to the vehicle: no mode change, ARM/DISARM, parameter write or MAVLink command
+  (`DHH/DhhTabSlimTests.cs` scans the IL of `DHHControl`). It only subscribes to VIBRATION.
+- The checklist total is "ĐẠT" only with a live link (packet < 2 s old), every auto check passing, every manual
+  item ticked, and the built-in prearm/GPS/EKF/profile-match checks passing even if a profile's
+  checklist omits them. Unknown/no-data counts as fail.
+- The profile folder cannot be changed while the vehicle was last seen armed.
 - No blocking MAVLink call on the UI thread or in `Loop()`; every handler is wrapped so the
   plugin can never crash the app.
 
@@ -67,9 +68,9 @@ Each has a test in `MissionPlannerTests/` (the files below); after a merge, chec
   `client` stay (the test reads them); `ApiKey` is empty; the opt-out box `chk_analytics` in `ConfigPlanner` is hidden. (`Utilities/TrackingOptOutTests.cs`)
 - **Click on a waypoint to go there is off by default**: `Map2DSettings.ClickWaypointGoThere` and the Reset in
   `Map2DSettingsDialog`. (`Controls/Map2DSettingsTests.cs`)
-- **The DHH tab is first under the HUD at first**: `"tabDHH"` first in `FlightData.HudTabDefaults`; a saved order is not
-  forced. `DHHPanel` writes no tab setting, and `FlightData.saveTabControlActions()` (called by plugins) creates no
-  `FlightData_*Tabs` key. (`Utilities/DhhTabSaveTests.cs`) (`Utilities/DhhTabDefaultsTests.cs`)
+- **The DHH tab is a plugin tab placed by upstream's default**: nothing in `FlightData` names `tabDHH`
+  (`HudTabDefaults` is Titan's list), so the tab goes at the end of the HUD's tabs at first. `DHHPanel` writes no tab setting, and
+  `FlightData.saveTabControlActions()` (called by plugins) creates no `FlightData_*Tabs` key. (`Utilities/DhhTabSaveTests.cs`) (`Utilities/DhhTabDefaultsTests.cs`)
 - **A joystick never starts from another vehicle type's file**: `JoystickBase.LoadConfig` never takes another type's
   file, the file with no type included (it is Other vehicles'); with none it uses the defaults (`NewestSaved` is only
   for `DefaultConfigType`). The joystick page follows the vehicle's type whenever the joystick is not enabled and

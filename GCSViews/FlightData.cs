@@ -404,10 +404,9 @@ namespace MissionPlanner.GCSViews
         // Each side's tabs at first (a new install, an upgrade, Reset Tabs), in their order, the first under the HUD and
         // the 3D map open (of the two Actions tabs the display configuration shows one, the simple one in Basic). The
         // others start removed, for the + to add, but for any these don't name (a plugin's), at the end of the HUD's.
-        // DHHPlanner: tabDHH (the DHH plugin's tab) is first under the HUD.
         private static readonly string[] HudTabDefaults =
         {
-            "tabDHH", "tabQuick", "tabActions", "tabActionsSimple", "tabVideo", "tabTuning", "tabStatus", "tabInspector",
+            "tabQuick", "tabActions", "tabActionsSimple", "tabVideo", "tabTuning", "tabStatus", "tabInspector",
             "tabPagePreFlight", "tabScripts", "tabTLogs"
         };
 

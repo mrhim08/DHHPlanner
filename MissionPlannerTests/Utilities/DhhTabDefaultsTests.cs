@@ -6,7 +6,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace MissionPlanner.Utilities.Tests
 {
     /// <summary>
-    /// The FLY screen's DHH tab is the first under the HUD at first; a saved order is kept as it is.
+    /// The FLY screen's DHH tab (a plugin's) is at the end of the HUD side at first; a saved order is kept as it is.
     /// </summary>
     [TestClass]
     public class DhhTabDefaultsTests
@@ -20,23 +20,31 @@ namespace MissionPlanner.Utilities.Tests
         }
 
         [TestMethod]
-        public void TheHudDefaultsStartWithTheDhhTab()
+        public void TheHudDefaultsAreTitansAndDoNotNameTheDhhTab()
         {
-            Assert.AreEqual("tabDHH", FlightDataDefaults("HudTabDefaults")[0]);
+            var expected = new[]
+            {
+                "tabQuick", "tabActions", "tabActionsSimple", "tabVideo", "tabTuning", "tabStatus", "tabInspector",
+                "tabPagePreFlight", "tabScripts", "tabTLogs"
+            };
+            CollectionAssert.AreEqual(expected, FlightDataDefaults("HudTabDefaults"),
+                "HudTabDefaults must be exactly Titan's list, without tabDHH");
         }
 
         [TestMethod]
-        public void AtFirstTheDhhTabIsFirstUnderTheHud()
+        public void AtFirstTheDhhTabIsLastUnderTheHud()
         {
             var hud = FlightDataDefaults("HudTabDefaults");
             var map = FlightDataDefaults("MapTabDefaults");
             var removed = FlightDataDefaults("RemovedTabDefaults");
-            // the screen's order, the DHH tab last among them
+            // the screen's order, the DHH plugin's tab added last
             var tabs = hud.Where(a => a != "tabDHH").Concat(map).Concat(removed).Concat(new[] {"tabDHH"}).ToList();
 
             var sides = TabArrangement.Arrange(tabs, hud, map, removed, null, null, null);
 
-            Assert.AreEqual("tabDHH", sides.Hud.FirstOrDefault(), "HUD tabs: " + string.Join(",", sides.Hud));
+            Assert.AreEqual("tabDHH", sides.Hud.LastOrDefault(), "HUD tabs: " + string.Join(",", sides.Hud));
+            Assert.AreEqual(1, sides.Hud.Count(a => a == "tabDHH"), "HUD tabs: " + string.Join(",", sides.Hud));
+            CollectionAssert.DoesNotContain(sides.Map, "tabDHH");
         }
 
         [TestMethod]

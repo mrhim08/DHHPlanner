@@ -217,7 +217,7 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
   from `FlightData_HudTabs`, `FlightData_MapTabs` and `FlightData_RemovedTabs`, and the one open under the map is
   `FlightData_MapTabOpen`. Until they are kept (a new install, an upgrade) each side is `FlightData.HudTabDefaults` /
   `MapTabDefaults` with the 3D map open, and `RemovedTabDefaults` start removed; the old `tabcontrolactions` is
-  written for plugins but not read. DHHPlanner puts `tabDHH` first in `HudTabDefaults`; the DHH plugin's tab joins
+  written for plugins but not read. `HudTabDefaults` is Titan's list and names no plugin tab; the DHH plugin's tab joins
   `TabListOriginal` after the screen is built and `updateDisplayView()` arranges it, with no setting written. Reset Tabs (a right-click off the tabs, `FlatTabs.EmptyRightClicked`) forgets
   the four keys and keeps the defaults. A tab's page is started as it shows and stopped as it hides
   (`tabControl1_SelectedIndexChanged`, `TabShown` / `TabHidden`), not on every change of the other side.

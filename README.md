@@ -21,7 +21,7 @@ After that, an update from inside DHHPlanner deletes every `.dll` and `.exe` the
 
 ## Main features
 
-- The DHH panel, a tab in the Flight Data screen: VTOL status, operator mode buttons, a preflight checklist that gates ARM, and a check of the vehicle's parameters against an aircraft profile's preset.
+- The DHH panel, a tab in the Flight Data screen: the aircraft profile for the connected vehicle and its preflight checklist. The tab only reads telemetry and sends nothing to the vehicle.
 - TitanPlanner's reworked HUD, 3D map, parameter editor, Motor Setup, USB auto-connect, offline map packs, fixed-wing autoland sequence and multi-aircraft tools.
 - DHH branding: icon, splash screen and default theme.
 - Self-update from this repository's releases.
@@ -30,7 +30,7 @@ See [CHANGES.md](CHANGES.md) for the full list.
 
 ## Aircraft profiles
 
-An aircraft profile holds an aircraft's operator modes, preflight checklist, warning limits and parameter preset. No profile ships with the application yet. To use one, put it in `<data folder>\dhh-aircraft\<id>\` (the data folder is `Documents\DHHPlanner`). The DHH tab can also read profiles from another folder (one sub-folder per aircraft, each with a `profile.json`): use "Chọn thư mục..." in the tab; the choice is remembered per computer and "Mặc định" goes back to the default. A profile without `match.firmware` or `match.requireParams` is skipped. ARM needs a profile that matches the vehicle. The optional `flightStatus` key of `profile.json` is shown above `status`. Without a profile the DHH tab says so and Apply preset stays disabled. A draft eCobra profile is kept in [DHH/profiles-draft](DHH/profiles-draft) and is not confirmed.
+An aircraft profile holds an aircraft's preflight checklist and warning limits. No profile ships with the application yet. To use one, put it in `<data folder>\dhh-aircraft\<id>\` (the data folder is `Documents\DHHPlanner`). The DHH tab can also read profiles from another folder (one sub-folder per aircraft, each with a `profile.json`): use "Chọn thư mục..." in the tab; the choice is remembered per computer and "Mặc định" goes back to the default. A profile without `match.firmware` or `match.requireParams` is skipped. The checklist shows pass or fail for each item and a total. The optional `flightStatus` key of `profile.json` is shown above `status`. Without a profile the DHH tab says so. A draft eCobra profile is kept in [DHH/profiles-draft](DHH/profiles-draft) and is not confirmed.
 
 ## Build from source
 
