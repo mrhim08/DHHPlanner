@@ -30,12 +30,14 @@ namespace MissionPlanner.Controls.Scene3D
 
         // the smoothed trail, x, y, z per point
         readonly List<double> _smoothed = new List<double>();
+        readonly STLModelLoader _loader;
         readonly ModelRenderer _model;
         int _trailZoneVersion = -1;
         int _trailStableFrames;
 
         public VehicleOverlay(STLModelLoader loader)
         {
+            _loader = loader;
             _model = new ModelRenderer(loader);
         }
 
@@ -72,7 +74,7 @@ namespace MissionPlanner.Controls.Scene3D
         public void DrawIndicators(LineRenderer lines, Map3DSettings settings, VehicleTracker vehicle,
             PointLatLngAlt navTarget, double navTargetAltitude, WorldFrame frame, ref Matrix4 projection, ref Matrix4 view)
         {
-            var cs = MainV2.comPort?.MAV?.cs;
+            var mav = MainV2.comPort?.MAV;
             double pitch = vehicle.Pitch * Math.PI / 180;
             GL.Enable(EnableCap.DepthTest);
 
@@ -108,7 +110,8 @@ namespace MissionPlanner.Controls.Scene3D
                 lines.Draw(_vertices, PrimitiveType.Lines, 1.5f, ref projection, ref view);
             }
 
-            double radius = cs?.radius ?? 0;
+            // a plane's only, as the 2D map has it; in meters, as CurrentState gives it in the distance unit shown
+            double radius = mav != null && Common.IsPlane(mav.aptype) ? CurrentState.fromDistDisplayUnit(mav.cs.radius) : 0;
             if (settings.ShowTurnRadius && Math.Abs(radius) > 1)
             {
                 _vertices.Clear();
@@ -302,6 +305,22 @@ namespace MissionPlanner.Controls.Scene3D
             model = Matrix4.Mult(model, Matrix4.CreateRotationZ(-vehicle.ModelYaw * (float)Math.PI / 180));
             model = Matrix4.Mult(model, Matrix4.CreateTranslation((float)vehicle.X, (float)vehicle.Y, (float)vehicle.Z));
             _model.Draw(ref projection, ref view, model, color, opacity);
+        }
+
+        /// <summary>
+        /// The nearest the chase camera comes to the vehicle along the ground, for the model drawn at this scale
+        /// (<see cref="ChaseClearance.Least"/>); 0 until the model is loaded.
+        /// </summary>
+        public double LeastChaseDistance(float scale)
+        {
+            double[] least = _loader.Least, most = _loader.Most;
+            if (least == null || most == null)
+                return 0;
+
+            // the STL is in millimetres
+            double size = scale / 1000.0;
+            return ChaseClearance.Least(new[] {least[0] * size, least[1] * size, least[2] * size},
+                new[] {most[0] * size, most[1] * size, most[2] * size});
         }
 
         public void Dispose()

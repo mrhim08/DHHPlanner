@@ -195,7 +195,9 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
   transition into hover to the end of the one out of it; `Scene/TailsitterFrame` finds which frame each report is in (the
   vehicle's VTOL state or mode, and the 90° jump the report makes at a transition's end), and the tracker gives the model
   the airframe's attitude (`NoseUp`, then `ModelRoll`/`ModelPitch`/`ModelYaw`) while the cameras and lines keep the
-  reported one.
+  reported one. The chase camera comes no nearer along the ground than the model's bounds reach from its
+  origin (`STLModelLoader.Least` and `Most`), its longest side, and a margin (`Scene/ChaseClearance`, tested): one
+  distance for the model however it is turned, which a distance set nearer is drawn from and the wheel stops at.
   `CloudRenderer` draws the layers `Scene/CloudField` defines (a tiling noise texture, heights kept above the
   vehicle, and the coverage thresholds for a cloud density, measured on the texture with the shader's sampling) as
   quads shaded in the fragment shader. Selection, loading and the cloud field are pure logic with tests in
@@ -295,10 +297,13 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
 - **One look.** What the app draws itself it draws with `Controls/Look` (fonts, measures, colors, and the parts: a
   field, its arrow, a tick, a button, a slider, a bar, a card): use those, and add a part there rather than draw
   another of your own. There is one drop-down list, `Controls/DropList` (sections, ticks, small buttons at a row's
-  right, search in long ones): open it for anything chosen from a list. `MyButton` and the progress bars are in
-  ExtLibs, which can't see `Look`: they draw with `ExtLibs/Controls/Flat`, which `Look` uses too. A card, a bar or a
-  heading is `Look.Surface`, darker than the theme's `ControlBGColor`, on which dim text doesn't read; don't use that
-  for one. A button with a glyph in place of its text (an arrow, a menu's lines) takes it as `MyButton.Arrow`.
+  right, search in long ones): open it for anything chosen from a list. A box's suggestions are that list too, in a
+  window that leaves the keyboard with the box (`DropList.Suggest`, which `PlaceholderTextBox.SetAutoCompleteSource`
+  opens), not Windows' autocomplete (`AutoCompleteMode`), which Windows draws in its own colors whatever the theme.
+  `MyButton` and the progress bars are in ExtLibs, which can't see `Look`: they draw with `ExtLibs/Controls/Flat`,
+  which `Look` uses too. A card, a bar or a heading is `Look.Surface`, darker than the theme's `ControlBGColor`, on
+  which dim text doesn't read; don't use that for one. A button with a glyph in place of its text (an arrow, a menu's
+  lines) takes it as `MyButton.Arrow`.
 - **Looks from the theme pass.** `ThemeManager.ThemeParts` has Windows' own controls drawn in the look, each kind by
   its class, once however often the theme is applied, and leaves them the controls they were (items, events, names,
   size), so upstream's code merges as it is: `ComboLook` (a field that opens the `DropList`), `TableLook` (every plain
@@ -355,7 +360,8 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
   (upstream's `WarningControl`, `CheckListInput` and their designers are gone: their changes go into the tables), and
   the PreFlight tab (`CheckListControl`) is a `SettingsTable` of the checks, its designer's panel left unused. The Tools
   window (`temp`) has its catalog in `temp.Layout.cs`: each designer button becomes its row's, keeping its handler, and one
-  not in `Catalog()` is listed under Other.
+  not in `Catalog()` is listed under Other. A website in a window of its own (Motor Setup's guide; DHHPlanner has no log viewer window) is a
+  `Controls/WebWindow` (`WebWindow.Open`, one window for each site), its page a `ConfigWebPage` in a WebView2.
 - **Windows round a map.** `Controls/WindowMap.LayOut` gives Survey, Simple Grid, Face Map, SIMULATION and Geotag Photos
   their map edge to edge beside a pane of cards, with FLY's imagery (`FollowDataMap`), zoom and scale; the three surveys
   share `Grid/SurveyCards`. SIMULATION's pane is at the map's left, and what the simulators print takes the map's place
@@ -460,7 +466,13 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
   through `Tell`, one after another, and a Stop drops the spins still waiting. The frame is drawn by
   `Controls/MotorFrameCard` from `Utilities/MotorFrame`, which reads ArduPilot's SVG diagram by the names of its
   groups; both are tested in `MissionPlannerTests/Utilities/MotorFrameTests.cs`. Motor output functions aren't one
-  range: 1 to 8 are 33 to 40, 9 to 12 are 82 to 85 (`ConfigMotorTest.MotorOf`).
+  range: 1 to 8 are 33 to 40, 9 to 12 are 82 to 85 (`ConfigMotorTest.MotorOf`). A motor's Reverse is its output's bit in
+  `SERVO_BLH_RVMASK` (`Utilities/MotorReversal`, tested in `MissionPlannerTests/Utilities/MotorReversalTests.cs`), which
+  stays with the output when a motor is moved: from its start the autopilot sends that output's ESC DShot command 21
+  every second while disarmed, the other way from the direction the ESC has saved. That needs the output on DShot and
+  `SERVO_DSHOT_ESC` not None (the page sets 1, which has None's timing). ArduPilot sends an ESC no other command, so
+  unlike Betaflight's (7 or 8, then 12 to save) nothing is saved in the ESC: a change takes a reboot, and an ESC that
+  was reversed turns its own way again only once it is powered off (AM32 restarts once its signal is gone for 2 s).
 - **Compass pages.** `ConfigHWCompass2` and `ConfigHWCompass` (no COMPASS_PRIO1_ID) share `CompassCalibration`, which
   shows only what the vehicle says (MAG_CAL_PROGRESS, MAG_CAL_REPORT): upstream's changes to the calibration in either
   page go there. What the vehicle keeps of a compass (orientation, offsets) goes by its place when it last started
@@ -719,13 +731,25 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
   unpacked. A new log or download the app leaves there belongs in it. Flight logs, map tiles and elevation data are the
   user's and aren't touched. Tested in `MissionPlannerTests/Utilities/DataCleanupTests.cs`.
 - **Usage statistics.** `ExtLibs/Utilities/Tracking.cs`, with upstream's public API, sends the anonymous statistics to
-  PostHog in batches from the thread pool: `$screen`, `firmware_upload`, `timing` and `$exception` (each distinct one
-  once a run, its message without paths, IPs or the user name), person-less under the `guid` setting's id, dropped on
-  failure, the last ones given a second at exit. Nothing is sent while `Tracking.OptOut` (Config, Planner's opt-out,
-  `analyticsoptout`) is set, and upstream's changes to its Google Analytics code don't apply here. `Tracking.AddEvent`
-  sends the app's own events. DHHPlanner differs: `OptOut` is always true (`get => true; set { }`; the `analyticsoptout`
-  setting has no effect), so nothing is queued or sent, `ApiKey` is empty, and Config, Planner's opt-out box
-  (`chk_analytics`) is hidden.
+  PostHog in batches from the thread pool: `$screen`, `firmware_upload` (after the flash, with its `result`), `timing`
+  and `$exception` (each distinct one once a run, its message without paths, IPs or the user name), person-less under
+  the `guid` setting's id, dropped on failure, the last ones given a second at exit. Nothing is sent while
+  `Tracking.OptOut` (Config, Planner's opt-out, `analyticsoptout`) is set, and upstream's changes to its Google
+  Analytics code don't apply here. `Tracking.AddEvent` sends the app's own events, and `AddOnce` and `AddFeature`
+  (`feature_used`) send one once a run. Every event says the build: `$app_version` is version.txt's, which releases are
+  named by (the assembly's is the csproj's `Version` in every build), `channel` is `Update.Channel` (channel.txt, which
+  CI writes, else "local"; an update brings it into a local build's folder too, so `debug_build` is what tells a build
+  made here), and `sitl` whether the vehicle picked is a simulator's (`UsageStats.OnSimulator`). `Utilities/UsageStats`
+  has the rest of the app's own: `app_started` once the plugins have loaded (a first run, settings brought over, and
+  `previous_run_closed` from `Utilities/AppRuns`, a file for each run in the local app data, deleted as it closes; with
+  the settings the session starts with), `update_downloaded` and, the next run, `update_installed` (the Updater adds
+  `elevated` to the file its `--result=` names when it had to ask for admin), `log_download`, and `params_written` for
+  the writes `MAVLinkInterface.ParamWritten` and `ParamWriteFailed` report, counted until 15 s pass without one. A
+  plugin's tab is "plugin" in `tab_opened` and a theme the user made is "custom": nothing sent may say who or where the
+  user is. Tested in `MissionPlannerTests/Utilities/UsageStatsTests.cs`. DHHPlanner differs: `OptOut` is always true
+  (`get => true; set { }`; the `analyticsoptout` setting has no effect), so nothing is queued or sent (`AddOnce`,
+  `AddFeature` and `UsageStats`' events included; `AppRuns` still keeps its local run files), `ApiKey` is empty, and
+  Config, Planner's opt-out box (`chk_analytics`) is hidden.
 - **Flights.** `CurrentState` records each vehicle's flight (`GetFlight`, an `ExtLibs/ArduPilot/FlightRecord`) from
   the heartbeat that arms it (or the first one heard, `ArmedBeforeConnect`) to the one that disarms it, its link's
   vehicles cleared (`MAVList.Clear`, a reconnect) or a disconnect or exit (`FlightTracking.EndFlights`), and raises

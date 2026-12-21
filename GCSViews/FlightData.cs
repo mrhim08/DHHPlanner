@@ -1071,7 +1071,15 @@ namespace MissionPlanner.GCSViews
                 }
                 if (Map2DSettings.DoubleClickFlyToHere)
                 {
-                    goHereToolStripMenuItem_Click(null, null);
+                    _flyToHereBy = "double_click";
+                    try
+                    {
+                        goHereToolStripMenuItem_Click(null, null);
+                    }
+                    finally
+                    {
+                        _flyToHereBy = null;
+                    }
                 }
             };
 
@@ -4403,6 +4411,8 @@ namespace MissionPlanner.GCSViews
             gotohere.lng = (MouseDownStart.Lng);
             gotohere.frame = MainV2.comPort.MAV.GuidedMode.frame;
 
+            Tracking.AddFeature("fly_to_here", new Dictionary<string, object> {{"how", _flyToHereBy ?? "menu"}});
+
             // Run MAVLink command async to prevent GUI freeze
             System.Threading.Tasks.Task.Run(() =>
             {
@@ -5995,6 +6005,9 @@ namespace MissionPlanner.GCSViews
         private int _clickedWaypoint;
         private DateTime _clickedWaypointAt;
 
+        // how Fly To Here was asked for while it runs, for the usage statistics: a double-click, else the menu
+        private string _flyToHereBy;
+
         /// <summary>
         /// A click on a mission waypoint (Map2DSettings.ClickWaypointGoThere): once confirmed (the prompt can be turned
         /// off), it becomes the current waypoint and the vehicle switches to Auto, so it heads there.
@@ -6013,6 +6026,7 @@ namespace MissionPlanner.GCSViews
 
             _clickedWaypoint = seq;
             _clickedWaypointAt = DateTime.Now;
+            Tracking.AddFeature("go_to_waypoint");
             try
             {
                 MainV2.comPort.setWPCurrent(MainV2.comPort.MAV.sysid, MainV2.comPort.MAV.compid, (ushort) seq);
@@ -6311,6 +6325,22 @@ namespace MissionPlanner.GCSViews
         {
             // a plugin calls this at start-up, before the DHH tab is added: kept then, the order would miss it
             SaveTabs(false);
+        }
+
+        /// <summary>
+        /// Whether the tabs aren't where they are at first: moved, removed or added back (the usage statistics).
+        /// </summary>
+        public bool TabsRearranged()
+        {
+            if (TabListOriginal == null || _themedTabStrip == null || _mapTabStrip == null)
+                return false;
+
+            var names = TabListOriginal.Where(Displayed).Select(a => a.Name).Where(a => !string.IsNullOrEmpty(a))
+                .Distinct().ToList();
+            var first = TabArrangement.Arrange(names, HudTabDefaults, MapTabDefaults, RemovedTabDefaults, null, null,
+                null);
+            return !(_themedTabStrip.TabPages.Select(a => a.Name).SequenceEqual(first.Hud) &&
+                     _mapTabStrip.TabPages.Select(a => a.Name).SequenceEqual(first.Map));
         }
 
         // The tabs kept as the user leaves them (TabArrangement reads them back), and the + shown if any were removed.
@@ -6801,6 +6831,11 @@ namespace MissionPlanner.GCSViews
         // a tab's page started as it shows
         private void TabShown(TabPage tab)
         {
+            // in the usage statistics once a run, a plugin's tab by no name of its own
+            var known = HudTabDefaults.Contains(tab.Name) || MapTabDefaults.Contains(tab.Name) ||
+                        RemovedTabDefaults.Contains(tab.Name);
+            Tracking.AddOnce("tab_opened", new Dictionary<string, object> {{"tab", known ? tab.Name : "plugin"}});
+
             if (tab == tabStatus)
             {
                 _statusControl.Start();

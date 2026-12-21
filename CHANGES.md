@@ -59,7 +59,7 @@ Everything below comes from [TitanPlanner](https://github.com/Titan-Dynamics/Tit
 # Branding & Theming
 
 ## Titan Dynamics System Theme
-A new bundled theme (`titandynamics.mpsystheme`; DHHPlanner uses `DHH.mpsystheme`) is set as the default for new installs. Theming also covers controls upstream leaves unthemed — `ListBox`, `PropertyGrid`, `MessagesList`, status tab, menu-bar icons, the Splash form, and toast notifications. The main menu's buttons (FLY, PLAN, SETUP, CONFIG, SITL and the rest) are rounded cards, the screen showing in the controls' color and the one under the pointer in the theme's accent at half strength (not Windows' blue), each with its icon and name in the middle.
+A new bundled theme (`titandynamics.mpsystheme`; DHHPlanner uses `DHH.mpsystheme`) is set as the default for new installs. Theming also covers controls upstream leaves unthemed — `ListBox`, `PropertyGrid`, `MessagesList`, status tab, menu-bar icons, the Splash form, toast notifications, and the suggestions under search boxes. The main menu's buttons (FLY, PLAN, SETUP, CONFIG, SITL and the rest) are rounded cards, the screen showing in the controls' color and the one under the pointer in the theme's accent at half strength (not Windows' blue), each with its icon and name in the middle.
 
 ## One Set of Controls
 Every part of the screen is of one kind wherever it is, on every page, window and plugin, in the theme's colors: fields, tick boxes, buttons, sliders, bars, tables like PLAN's, trees like the MAVLink Inspector's, lists, flat tabs, and group boxes as filled cards. Settings are in cards, a row for each, without explanations.
@@ -94,6 +94,7 @@ The HUD's right-click **HUD Style** is **Titan**, the default, or **Legacy**, Mi
 - **Corners:** the link as its signal bars and quality, and EKF and VIB in green, orange or red as on the legacy HUD (the GPS is on the main bar; EKF and VIB clickable), the batteries with a gauge (per-cell voltage with Battery Cell Voltage), where the autopilot is going and its ETA in the bottom-left corner until it is about there (within the waypoint radius, or for a plane the loiter radius it circles at), home and wind with arrows, whether it is ready to arm and the safety switch, and the mode
 - **User Items** in one block at the left, names and values in two columns (each value under its name where the HUD is narrow), with a count of any that don't fit
 - **Callouts** over the middle: LINK LOST and FAILSAFE
+- **Messages** over the flight mode in their severity's color, as wide as they need up to the HUD's width, shrunk only past that
 
 A smaller HUD shows less, so its text stays readable. Recording the HUD, its web stream, the 3D map's HUD overlay and plugins' drawings all follow the chosen style.
 
@@ -126,7 +127,7 @@ No Russian-localized HUD variant and no time readout; the CPU message and link s
 # 3D Map (Map3D)
 
 ## Real-Time Vehicle Rendering
-The connected vehicle renders in 3D with default STL models per MAV type (plane, quadplane, copter, rover, boat, sub, tricopter, etc.) in correct colours, over terrain drawn out to just past the horizon (30–150 km depending on altitude). The model is uploaded to the GPU once and lit in a shader.
+The connected vehicle renders in 3D with default STL models per MAV type (plane, quadplane, copter, rover, boat, sub, tricopter, etc.) in correct colors, over terrain drawn out to just past the horizon (30–150 km depending on altitude). The model is uploaded to the GPU once and lit in a shader. Zooming in, the chase camera stops short of the model (its longest side and a margin) instead of going inside it.
 
 With several vehicles connected, every one is drawn with its own model, the ones not selected at half opacity as on the 2D map, each with a locating beacon (rings that grow out to the size of the waypoint markers and fade) and its system ID just above it, so they stand out from far off; selecting another puts the camera straight behind it, with its trail already recorded.
 
@@ -235,7 +236,7 @@ Themed search bar with suggest-only autocomplete; search resets when navigating 
 # Setup & Configuration Pages
 
 ## Motor Setup
-**Motor Setup** (upstream's "Motor Test") lists each motor of a multirotor or quadplane in a table: where it is on the frame, which way it turns, its output (the list shows what each output is already set to) and a **Spin** button. A drawing of the frame beside it lights the motors that spin and turns them the right way. **Spin All** and **One by One** test them all at the throttle and time set at the top, and **Identify** spins one and asks which motor turned, in the table or on the drawing, then sets the outputs to match. A big **Stop** (or Esc) is always in reach at the foot of the page, beside what is spinning or why the autopilot refused a test.
+**Motor Setup** (upstream's "Motor Test") lists each motor of a multirotor or quadplane in a table: where it is on the frame, which way it turns, its output (the list shows what each output is already set to) and a **Spin** button. A drawing of the frame beside it lights the motors that spin and turns them the right way. **Spin All** and **One by One** test them all at the throttle and time set at the top, and **Identify** spins one and asks which motor turned, in the table or on the drawing, then sets the outputs to match. A big **Stop** (or Esc) is always in reach at the foot of the page, beside what is spinning or why the autopilot refused a test. A motor that turns the wrong way is turned around with its **Reverse** tick, with no wires to swap, where its ESC is on DShot (BLHeli_32, BLHeli_S 16.7, Bluejay or AM32); it takes a reboot. **Read the Guide** opens ArduPilot's motor order diagrams in a window of its own.
 
 A fixed-wing plane has the same for its motors, which are the outputs set to Throttle, Throttle Left or Throttle Right; with two, Identify asks whether the left or the right one turned. ArduPlane has no motor test for a plane's motors, so a spin sets the output to no function, drives it, and sets it back.
 
@@ -600,7 +601,7 @@ Settings, logs, map tiles, offline maps, elevation data and caches live in `Prog
 
 # Upstream Base
 
-DHHPlanner is based on TitanPlanner `development`, which merges ArduPilot/MissionPlanner `master` regularly, and includes TitanPlanner `development` as of 2026-12-18 (commit `b7d77c7ca`, a development snapshot, not an official TitanPlanner release). TitanPlanner tracks `upstream/master` and currently includes upstream as of 2026-12-14. Where the two conflict, the fork keeps its own UI (HUD layout, Actions tab, Motor Setup, Battery Monitor, Radio Calibration, themed tabs) and takes upstream's fixes. Upstream capabilities in this build that users may notice:
+DHHPlanner is based on TitanPlanner `development`, which merges ArduPilot/MissionPlanner `master` regularly, and includes TitanPlanner `development` as of 2026-12-19 (commit `b9479a565`, a development snapshot, not an official TitanPlanner release). TitanPlanner tracks `upstream/master` and currently includes upstream as of 2026-12-14. Where the two conflict, the fork keeps its own UI (HUD layout, Actions tab, Motor Setup, Battery Monitor, Radio Calibration, themed tabs) and takes upstream's fixes. Upstream capabilities in this build that users may notice:
 
 - 32-bit MAVLink system IDs everywhere (GCS id, vehicle lists, map markers)
 - Plugins can add actions to the Actions tab dropdown and draw on the HUD (`OnCustomPaint`)
