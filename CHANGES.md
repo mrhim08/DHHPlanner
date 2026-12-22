@@ -28,7 +28,7 @@ The installer puts DHHPlanner only in `Program Files (x86)\DHHPlanner` (there is
 DHHPlanner sends no usage statistics, crash reports or other data about its use: `Tracking.OptOut` is always true, and the Planner settings have no opt-out box. (TitanPlanner sends them to PostHog.) The flight summary shown after a flight is kept; it stays in the app. No file about a run is kept either.
 
 ## Differences from TitanPlanner's defaults
-Click on a waypoint to go there is off until turned on in the 2D Map Settings. View Log opens the DHH Log Viewer, which makes no connection to the internet: it has no satellite imagery, cannot read encrypted DJI logs and opens no links to other sites. The Web Tools have no TitanLRS page. A joystick with no configuration for the vehicle type starts from the defaults, never from another type's.
+Click on a waypoint to go there is off until turned on in the 2D Map Settings. View Log opens the DHH Log Viewer, which makes no connection to the internet: it has no satellite imagery, cannot read encrypted DJI logs and opens no links to other sites. A flight lower than its takeoff stays in view there, and a graph opens on the whole log. The Web Tools have no TitanLRS page. A joystick with no configuration for the vehicle type starts from the defaults, never from another type's.
 
 ---
 
