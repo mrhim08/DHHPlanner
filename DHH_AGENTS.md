@@ -78,6 +78,9 @@ Each has a test in `MissionPlannerTests/` (the files below); after a merge, chec
   for `DefaultConfigType`). The joystick page follows the vehicle's type whenever the joystick is not enabled and
   holds another (`FollowVehicle`: after Disable or a stop on its own), when it opens (`OpenConfigJoystick`) and on
   Enable (`FollowVehicle` before `start`). (`ArduPilot/JoystickLoadConfigTests.cs`, `JoystickSetupVehicleTests`)
+- **No page of Titan's website is in the app**: the TitanLRS web flasher (`ConfigTitanLRS.cs` and its line in
+  `InitialSetup.cs`) is not here. If Titan changes that file, git reports a modify/delete conflict: delete it again.
+  (`Controls/LogViewerWindowTests.cs`, `check-upstream.ps1` check 2)
 
 ## Log viewer
 View Log (FLY, Logs tab; a row of the Log Index) opens `Controls/LogViewerWindow`: DHH Log Viewer, an offline build of

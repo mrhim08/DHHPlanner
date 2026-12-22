@@ -88,10 +88,10 @@ try {
 }
 catch { Write-Result $name1 $false $_.Exception.Message }
 
-# 2. no C# source (outside ExtLibs, obj, bin and the tests that assert its absence) names Titan's hosted viewer
-$name2 = '2 no Titan viewer URL in C#'
+# 2. no C# source (outside ExtLibs, obj, bin and the tests that assert its absence) names a page Titan hosts (its log viewer, the TitanLRS flasher)
+$name2 = '2 no Titan web page in C#'
 try {
-    $needle = 'titan-dynamics.github.io/UAVLogViewer'
+    $needle = 'titan-dynamics.github.io'
     $files = Invoke-Git $Root @('ls-files', '--cached', '--others', '--exclude-standard', '--', '*.cs')
     if ($files.Code -ne 0) { throw 'git ls-files failed' }
     $hits = @()

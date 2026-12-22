@@ -350,7 +350,6 @@ namespace MissionPlanner.GCSViews
             {
                 AddBackstageViewPage(typeof(ConfigAM32), "AM32", true, web);
             }
-            AddBackstageViewPage(typeof(ConfigTitanLRS), "TitanLRS", true, web);
             AddBackstageViewPage(typeof(ConfigLRSBackpack), "Backpack", true, web);
             AddBackstageViewPage(typeof(ConfigEdgeTXBuddy), "EdgeTX Buddy", true, web);
 

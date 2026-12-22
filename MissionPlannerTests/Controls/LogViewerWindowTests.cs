@@ -128,11 +128,11 @@ namespace MissionPlanner.Controls.Tests
         }
 
         [TestMethod]
-        public void TitansLogViewerPageIsNotInTheBuild()
+        public void NoPageOfTitansIsInTheBuild()
         {
-            // only the log viewer page: other Titan pages (the TitanLRS web flasher) are another feature
+            // no address on Titan's site at all: not the log viewer, not the TitanLRS flasher
             var data = File.ReadAllBytes(App.Location);
-            const string needle = "titan-dynamics.github.io/UAVLogViewer";
+            const string needle = "titan-dynamics.github.io";
             Assert.AreEqual(-1, IndexOf(data, Encoding.Unicode.GetBytes(needle)),
                 "'" + needle + "' (UTF-16) is still in " + App.GetName().Name);
             Assert.AreEqual(-1, IndexOf(data, Encoding.UTF8.GetBytes(needle)),

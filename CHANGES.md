@@ -22,13 +22,13 @@ DHHPlanner has its own application icon, main-menu logo (a click opens the DHHPl
 ## Updates and installer
 The in-app updater reads GitHub Releases of `mrhim08/DHHPlanner` (`development-build`, `DHHPlanner-<version>`). The installer only ever upgrades DHHPlanner; it never touches an installed Mission Planner or TitanPlanner, and no settings are imported from either. Updating asks you to close any other DHHPlanner running from the install folder first; the update then waits a short while for copies still open to close.
 
-The installer puts DHHPlanner only in `Program Files (x86)\DHHPlanner` (there is no folder page), and only administrators can write that folder; users can read and run it. It adds no certificate and installs no driver. When the install folder is not writable for you, the in-app update asks for Windows permission once, and DHHPlanner opens again as you, not as administrator. Installing over an older install moves its folder to `DHHPlanner old files` next to the new one, and puts it back if the install fails. The web pages in the app (AM32, EdgeTX Buddy, LRS Backpack, TitanLRS, motor diagrams) keep their browser profile in `%LOCALAPPDATA%\DHHPlanner\WebView2`, so they open from the admin-only install folder.
+The installer puts DHHPlanner only in `Program Files (x86)\DHHPlanner` (there is no folder page), and only administrators can write that folder; users can read and run it. It adds no certificate and installs no driver. When the install folder is not writable for you, the in-app update asks for Windows permission once, and DHHPlanner opens again as you, not as administrator. Installing over an older install moves its folder to `DHHPlanner old files` next to the new one, and puts it back if the install fails. The web pages in the app (AM32, EdgeTX Buddy, LRS Backpack, motor diagrams) keep their browser profile in `%LOCALAPPDATA%\DHHPlanner\WebView2`, so they open from the admin-only install folder.
 
 ## No usage statistics
 DHHPlanner sends no usage statistics, crash reports or other data about its use: `Tracking.OptOut` is always true, and the Planner settings have no opt-out box. (TitanPlanner sends them to PostHog.) The flight summary shown after a flight is kept; it stays in the app. No file about a run is kept either.
 
 ## Differences from TitanPlanner's defaults
-Click on a waypoint to go there is off until turned on in the 2D Map Settings. View Log opens the DHH Log Viewer, which makes no connection to the internet: it has no satellite imagery, cannot read encrypted DJI logs and opens no links to other sites. A joystick with no configuration for the vehicle type starts from the defaults, never from another type's.
+Click on a waypoint to go there is off until turned on in the 2D Map Settings. View Log opens the DHH Log Viewer, which makes no connection to the internet: it has no satellite imagery, cannot read encrypted DJI logs and opens no links to other sites. The Web Tools have no TitanLRS page. A joystick with no configuration for the vehicle type starts from the defaults, never from another type's.
 
 ---
 
@@ -270,7 +270,7 @@ The outputs are a table in the look of the PLAN screen's, which opens at once an
 - Setup's **Advanced** tools are cards by what they are for, each with what it does
 - Each change on these pages is written as it is made, and the page stays usable meanwhile
 
-A **Web Tools** section under Optional Hardware gathers the hardware websites: **AM32** (the AM32 configurator), **TitanLRS** (the TitanLRS web flasher), **Backpack** (the radio backpack's web page at 10.0.0.1, or, while it doesn't answer, that the page needs MAVLink telemetry through an ExpressLRS or TitanLRS radio, with a Retry) and **EdgeTX Buddy** (EdgeTX Buddy's radio flasher).
+A **Web Tools** section under Optional Hardware gathers the hardware websites: **AM32** (the AM32 configurator), **Backpack** (the radio backpack's web page at 10.0.0.1, or, while it doesn't answer, that the page needs MAVLink telemetry through an ExpressLRS or TitanLRS radio, with a Retry) and **EdgeTX Buddy** (EdgeTX Buddy's radio flasher).
 
 ## Planner Settings
 Config, Planner is cards: the settings profile with **Save** and **Reset** at the top, then units, appearance, connection and telemetry rates. The speech options show under **Enable speech** while it is on, the rate preset in use (**Fast**, **Medium** or **Slow**) is lit, and the keyboard shortcuts are a table at the end with each key drawn as one. Choosing another profile puts its theme, units, ground station ID and USB auto-connect in use straight away.
