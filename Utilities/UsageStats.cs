@@ -46,6 +46,10 @@ namespace MissionPlanner.Utilities
         /// </summary>
         public static void Start()
         {
+            // statistics off: no run file is kept, so UpdateStarting, Closed and AppStarted write nothing
+            if (Tracking.OptOut)
+                return;
+
             try
             {
                 Tracking.productVersion = Update.GetLocalVersion().ToString();

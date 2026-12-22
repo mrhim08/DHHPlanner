@@ -1,0 +1,6 @@
+# To bump: commit and push the reviewed change to main in the fork, then run LogViewer\build-viewer.ps1 -Source <fork clone> -UpdatePin. It sets sha= to the fork HEAD and zipsha256= to the SHA-256 of the viewer.zip it built.
+# The commit pinned in sha= must be on main of the fork (build-viewer.ps1 refuses any commit that is not an ancestor of origin/main).
+# CI builds the zip in its own job (Node 22.24.0 on Windows, see .github\workflows\main.yml) and the release job refuses any zip that does not hash to zipsha256=.
+repo=https://github.com/mrhim08/DHH-UAVLogViewer.git
+sha=3425378c5cace628e4e52f55f5f22392b61d609a
+zipsha256=ee7d3c74e86a3e0a900cd9694ed311be470804d823cbb36af7fc3a5a39b15d83

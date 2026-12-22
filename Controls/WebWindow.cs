@@ -12,8 +12,8 @@ namespace MissionPlanner.Controls
     /// <summary>
     /// A website in a window of its own, in a WebView2 as the AM32 configurator is (<see cref="ConfigWebPage"/>, which says
     /// so with a Retry when the site can't be reached): 85% of the screen's width and height, the screen's shape, in the
-    /// middle of the screen the planner is on. <see cref="Open"/> shows a site, such as a guide, one window for each,
-    /// brought forward when it is asked for again.
+    /// middle of the screen the planner is on. The log viewer is one (<see cref="LogViewerWindow"/>), and <see cref="Open"/>
+    /// shows any other site, such as a guide, one window for each, brought forward when it is asked for again.
     /// </summary>
     public class WebWindow : Form
     {

@@ -61,11 +61,13 @@ the application self-update keys point at DHH.
 - Keep DHH changes in new files (`DHH/`) and hook into Titan/upstream files with as few lines as possible;
   `GCSViews/FlightData.cs` and `MainV2.cs` are the main conflict hot spots.
 - Preserve each file's existing line endings and BOM; never reformat whole upstream files.
+- The log viewer has a second repository to merge first: see "Upstream sync, both repositories" below.
 
 ## Behavior to keep when merging Titan
 Each has a test in `MissionPlannerTests/` (the files below); after a merge, check the code still does this:
 - **No usage statistics.** `Tracking.OptOut` in `ExtLibs/Utilities/Tracking.cs` is `get => true; set { }`; `queue` and
-  `client` stay (the test reads them); `ApiKey` is empty; the opt-out box `chk_analytics` in `ConfigPlanner` is hidden. (`Utilities/TrackingOptOutTests.cs`)
+  `client` stay (the test reads them); `ApiKey` is empty; the opt-out box `chk_analytics` in `ConfigPlanner` is hidden. `UsageStats.Start` returns at once while `OptOut` is true, so
+  `AppRuns` keeps no run files. (`Utilities/TrackingOptOutTests.cs`, `Utilities/UsageStatsOptOutTests.cs`)
 - **Click on a waypoint to go there is off by default**: `Map2DSettings.ClickWaypointGoThere` and the Reset in
   `Map2DSettingsDialog`. (`Controls/Map2DSettingsTests.cs`)
 - **The DHH tab is a plugin tab placed by upstream's default**: nothing in `FlightData` names `tabDHH`
@@ -76,8 +78,117 @@ Each has a test in `MissionPlannerTests/` (the files below); after a merge, chec
   for `DefaultConfigType`). The joystick page follows the vehicle's type whenever the joystick is not enabled and
   holds another (`FollowVehicle`: after Disable or a stop on its own), when it opens (`OpenConfigJoystick`) and on
   Enable (`FollowVehicle` before `start`). (`ArduPilot/JoystickLoadConfigTests.cs`, `JoystickSetupVehicleTests`)
-- **View Log opens the in-app log browser** (`LogBrowse`), no website: no `LogViewerWindow`, no web address of a log
-  viewer in the build. (`Controls/LogViewerRemovedTests.cs`)
+
+## Log viewer
+View Log (FLY, Logs tab; a row of the Log Index) opens `Controls/LogViewerWindow`: DHH Log Viewer, an offline build of
+the UAV Log Viewer, in a WebView2 window. The viewer's source is the fork `mrhim08/DHH-UAVLogViewer` (its own
+`DHH_AGENTS.md` says how it differs from Titan's). A `.log` text log goes to `LogBrowse` instead (Log Index only).
+
+How it works:
+- `LogViewer\viewer.zip` sits beside the exe. `LogViewerAssets.Extract` unpacks it to
+  `%LOCALAPPDATA%\DHHPlanner\LogViewer\<hash8>` (first 8 hex digits of the zip's SHA-256; a `.complete` marker). The
+  page is served at `https://viewer.dhhplanner.example/` (WebView2 virtual host, `DenyCors`).
+- The log is served at `https://logs.titanplanner.example/<file name>` from `%LOCALAPPDATA%\DHHPlanner\LogViewerLog\<8hex>`,
+  a folder that holds only that log (hard link, or a copy where a link is not possible). Requests to a virtual host do
+  not pass `WebResourceRequested`, so the folder, not a filter, keeps the log's neighbors out of reach. Older folders
+  go when a log opens and when the window is disposed.
+- `LogViewerWindow.cs` is Titan's file with a few lines changed (`check-upstream.ps1` allows 8). `ViewerNetworkPolicy`
+  (pure logic) decides which requests and navigations are allowed; `LogViewerAssets.Apply` installs the filters (requests, navigations, new windows) before each navigation.
+
+No data leaves the machine, in four layers:
+1. The viewer has no outside code or address: a CSP in its `index.html`, and `scripts/check-dist.mjs` in the fork
+   fails the build on any forbidden string or channel.
+2. The window may only reach `viewer.dhhplanner.example` and the one log (`ViewerNetworkPolicy`).
+3. The browser is its own, in `%LOCALAPPDATA%\DHHPlanner\WebView2Viewer`, started with
+   `--host-resolver-rules="MAP * ~NOTFOUND" --webrtc-ip-handling-policy=disable_non_proxied_udp` (no DNS, no WebRTC UDP).
+   `Prepare` takes `WEBVIEW2_USER_DATA_FOLDER` away for the one call that creates the browser, because that variable
+   wins over `CreationProperties`. The spelling `--force-webrtc-...` does nothing. `Apply` refuses any browser that is
+   not in that folder.
+4. CI: the `viewer` job has no permissions, `zipsha256=` in `LogViewer\UPSTREAM` pins the zip, and the Node version
+   (22.24.0) is the same in `.github\workflows\main.yml` and `LogViewer\build-viewer.ps1`: change both or neither.
+
+Measured on WebView2 159: 0 DNS lookups, 0 TCP connections and 0 UDP bytes to the outside while a log was open;
+loopback is blocked too. Without the arguments the browser itself sends about 20 kB each time to `edge.microsoft.com`
+and `config.edge.skype.com`. No outside page or new window can be opened from the viewer.
+
+Limits:
+- Encrypted DJI logs cannot be read (that needs a key server).
+- No satellite imagery: only the bundled NaturalEarth base map.
+- Graphs in a window of their own and links to other sites are blocked.
+- When the app is killed, the hard link of the last log stays until the next time a log opens.
+- A user who sets `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` on the machine can change the arguments (that is how the net
+  log below is switched on).
+
+Measure the network before a release: set that variable to
+`--log-net-log="<file>" --net-log-capture-mode=Everything` (keep the quotes: a path is cut at its first space, and the
+file of that name is overwritten), start DHHPlanner, open a log, close the window, then read the
+file for DNS, socket and UDP events. Expect no DNS, no TCP and no UDP payload to the outside. Requests the browser itself starts to config.edge.skype.com, which fail, and a few UDP_CONNECT entries with error -109 and no bytes sent are normal. The tool that reads it is
+internal and not in the repository. Clear the variable afterwards.
+
+Tests: `Controls/LogViewerWindowTests.cs`, `DHH/LogViewerAssetsTests.cs`, `DHH/ViewerNetworkPolicyTests.cs`,
+`Utilities/UsageStatsOptOutTests.cs`.
+
+## Upstream sync, both repositories
+Order matters: the fork first, then DHHPlanner. Ask the owner before every `git push`. All commands run in
+PowerShell from the repository's folder. Node 22.24.0 runs through `npx`; the quoted text after `-c` is the command.
+The sibling folders are `DHHPlanner` and `DHH-UAVLogViewer`.
+
+### 1. The fork (`DHH-UAVLogViewer`, remote `titan` = `Titan-Dynamics/UAVLogViewer`)
+```powershell
+git status --short                      # must be clean
+git fetch titan
+git merge --no-edit titan/main          # on conflict: DHH identity and no outside connection win
+git submodule update --init --recursive
+git diff ORIG_HEAD HEAD --stat -- package.json package-lock.json   # then read the full diff of both
+```
+Read the `package-lock.json` and `package.json` diff by eye. The pinned hashes do not catch a malicious npm package
+that is already in the lockfile: look for new packages, changed `resolved` hosts and new install scripts. Then:
+```powershell
+npx -y -p node@22.24.0 -p npm@10 -c "npm ci --ignore-scripts"   # only when the lockfile changed
+npx -y -p node@22.24.0 -p npm@10 -c "npm run unit"            # 222 passed, 2 skipped at last count
+npx -y -p node@22.24.0 -p npm@10 -c "npm run lint"
+npx -y -p node@22.24.0 -p npm@10 -c "npm run package"           # builds, runs check-dist, writes viewer.zip + .sha256
+npx -y -p node@22.24.0 -p npm@10 -c "node scripts/check-reproducible.mjs"   # ends with "0 different"
+git status --short                      # the merge made its own commit; commit here only what you changed after it
+git push origin main                    # ask the owner first
+```
+If check-dist reports a string, find which Titan change brought it; do not add
+it to the allowed list to get past it. After a merge, `npm run package` may give a new SHA-256: that is expected, and
+step 2 records it.
+
+### 2. DHHPlanner (remote `titan` = `Titan-Dynamics/TitanPlanner`)
+```powershell
+git status --short                      # commit or set aside your own changes first
+git fetch titan
+git merge --no-edit titan/development
+LogViewer\build-viewer.ps1 -Source ..\DHH-UAVLogViewer -UpdatePin
+.github\scripts\check-upstream.ps1 -Viewer ..\DHH-UAVLogViewer   # every check must PASS
+msbuild -v:m -restore -t:Build -p:Configuration=Release MissionPlanner.sln
+vstest.console.exe bin\Release\net461\MissionPlannerTests.dll
+```
+- `-UpdatePin` needs the fork's HEAD pushed to `origin/main` (and fetched) and a clean fork tree. It then writes `sha=`
+  and `zipsha256=` into `LogViewer\UPSTREAM` and copies `viewer.zip` to `LogViewer\` (git ignores the zip; CI builds
+  its own and the release job compares it with `zipsha256=`). Commit `UPSTREAM`.
+- `check-upstream.ps1` is read-only and fetches nothing. Check 1 is `Controls/LogViewerWindow.cs` against
+  `titan/development`: lines added plus removed, line endings ignored, at most 8. Checks 1 to 3 need only the `titan`
+  remote; 4, 4b and 5 pass once `UPSTREAM` is pinned.
+- Full test baseline: 7 tests fail before any change (`getFilefromNetTest`, `DetectBoardTestMany`, `DetectBoardTest3`,
+  `DetectBoardTest4`, `DetectBoardTest5`, `DetectBoardTest6`, `DetectBoardTest8`), `MakeRequestTest` fails now and then,
+  and 13 are skipped. Any other failure is new.
+- Measure the net log (see "Log viewer") before a release.
+- Then `git add` the changed files, commit, and `git push origin development` (ask the owner first).
+
+When Titan changes `Controls/LogViewerWindow.cs`, `Controls/WebWindow.cs` or `GCSViews/ConfigurationView/ConfigWebPage.cs`,
+keep in DHHPlanner:
+- `ViewerUrl` is `https://viewer.dhhplanner.example/index.html`, never `titan-dynamics.github.io` (that page loads
+  Google Analytics; `check-upstream.ps1` check 2 looks for it).
+- `BeforeFirstLoad() => DHH.Planner.LogViewerAssets.Prepare(this);` in the page.
+- The `DHH.Planner.LogViewerAssets.Apply(core, logPath);` line at the start of `BeforeNavigate`.
+- `LogFolder(logPath)` as the folder mapped to `LogsHost` (not the log's own folder).
+- `ConfigWebPage` must still offer `BeforeFirstLoad`, `BeforeNavigate` and `Url` to the page, and run `BeforeFirstLoad`
+  before the browser starts. If Titan renames them, adapt the hooks, not the viewer's rules.
+
+If the diff against Titan goes above 8 lines, look at what grew before raising the limit in `check-upstream.ps1`.
 
 ## Known gaps (to do before the first release)
 - Release packaging: the CI zip (`7z a ... *`) and the MSI (`wix/Program.cs`) now include

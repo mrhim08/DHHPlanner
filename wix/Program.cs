@@ -390,7 +390,7 @@ namespace wix
                 if (filepath.ToLower().EndsWith("release\\config.xml") || filepath.ToLower().StartsWith("joystick") ||
                     filepath.ToLower().StartsWith("camera.xml") || filepath.ToLower().StartsWith("firmware.hex") || (filepath.ToLower().EndsWith(".param") && !filepath.ToLower().Contains("dhh-aircraft")) ||
                     filepath.ToLower().EndsWith(".bin") || filepath.ToLower().EndsWith(".etag") || filepath.ToLower().EndsWith("parametermetadata.xml") ||
-                    filepath.ToLower().EndsWith(".zip") || filepath.ToLower().EndsWith(".rlog") || filepath.ToLower().Contains("stats.xml") || filepath.ToLower().Contains("beta.bat"))
+                    (filepath.ToLower().EndsWith(".zip") && !filepath.ToLower().EndsWith("logviewer\\viewer.zip")) || filepath.ToLower().EndsWith(".rlog") || filepath.ToLower().Contains("stats.xml") || filepath.ToLower().Contains("beta.bat"))
                     continue;
 
                 no++;

@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 # One run per branch at a time, so each release's notes start where the previous release's ended
 concurrency:
@@ -15,9 +15,52 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Runs the viewer's npm code (npm ci, vite, the packaging script). Nothing here can write to the repository
+  # or the release: no token scopes, no persisted git credentials, no cache that this workflow's release job reads.
+  # The release job below receives only the zip, and only if it hashes to zipsha256= in LogViewer\UPSTREAM.
+  viewer:
+    name: Build log viewer
+    timeout-minutes: 30
+    # The zip's bytes depend on the Node (zlib) version and the operating system, so both are pinned:
+    # Windows and the exact Node below. Keep this Node in step with $PinnedNode in LogViewer\build-viewer.ps1.
+    runs-on: windows-latest
+    # No scopes at all. This relies on the repository being public (checkout then reads it without a scope);
+    # if it ever becomes private, give this job exactly "contents: read" and nothing more.
+    permissions: {}
+
+    steps:
+      # Only LogViewer\ is needed (the script and UPSTREAM)
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: LogViewer
+          persist-credentials: false
+
+      # No "cache:" input, so nothing is restored from or saved to a cache the release job could read
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.24.0
+
+      # The web log viewer: LogViewer\viewer.zip, built from the fork commit pinned in LogViewer\UPSTREAM
+      - name: Build log viewer
+        shell: pwsh
+        run: |
+          .\LogViewer\build-viewer.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: viewer-zip
+          path: LogViewer/viewer.zip
+          if-no-files-found: error
+          retention-days: 1
+
   build:
     name: Build Release
+    needs: viewer
     runs-on: windows-latest
+    # The only job that writes: it creates the release (gh release / gh api in the publish steps) and uses no cache
+    permissions:
+      contents: write
     env:
       IS_DEV: ${{ github.ref == 'refs/heads/development' }}
       IS_MASTER: ${{ github.ref == 'refs/heads/master' }}
@@ -30,6 +73,41 @@ jobs:
           submodules: true
           fetch-depth: 10
 
+      # The web log viewer, built by the viewer job (this job runs no npm or node). The artifact came from a job that
+      # ran third-party code, so it goes outside the checkout: nothing in it can add a source file the csproj globs,
+      # or replace UPSTREAM, before it has been checked.
+      - uses: actions/download-artifact@v4
+        with:
+          name: viewer-zip
+          path: ${{ runner.temp }}/viewer-artifact
+
+      # The artifact must hold exactly one entry, a regular file named viewer.zip, that hashes to the pin read from
+      # the checkout. Only that file is copied to LogViewer\viewer.zip, which has to exist before the Build step so
+      # MissionPlanner.csproj copies it to bin\Release\net461\LogViewer. Anything else, a missing zip or an unset
+      # (placeholder) pin stops the run before msbuild.
+      - name: Check log viewer zip against the pin
+        shell: pwsh
+        run: |
+          $pin = $null
+          foreach ($line in (Get-Content -LiteralPath LogViewer\UPSTREAM)) {
+            $t = $line.Trim()
+            if ($t.StartsWith('zipsha256=')) { $pin = $t.Substring(10).Trim() }
+          }
+          if (-not $pin) { throw "LogViewer\UPSTREAM has no zipsha256= line" }
+          if ($pin -cnotmatch '^[0-9a-f]{64}$') { throw "zipsha256 in LogViewer\UPSTREAM is not set to 64 lowercase hex digits ('$pin'). Run LogViewer\build-viewer.ps1 -Source <fork clone> -UpdatePin and commit UPSTREAM." }
+          $dir = Join-Path $env:RUNNER_TEMP 'viewer-artifact'
+          $items = @(Get-ChildItem -LiteralPath $dir -Force)
+          if ($items.Count -ne 1) { throw "The viewer artifact must hold exactly one entry, viewer.zip, but holds $($items.Count): $(($items | ForEach-Object Name) -join ', ')" }
+          $zip = $items[0]
+          if ($zip.Name -cne 'viewer.zip') { throw "The viewer artifact entry is '$($zip.Name)', not viewer.zip" }
+          if ($zip.PSIsContainer -or ($zip.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "viewer.zip in the artifact is not a regular file ($($zip.Attributes))" }
+          $actual = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -cne $pin) { throw "viewer.zip hashes to $actual but LogViewer\UPSTREAM pins $pin" }
+          Copy-Item -LiteralPath $zip.FullName -Destination LogViewer\viewer.zip
+          $copied = (Get-FileHash -LiteralPath LogViewer\viewer.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($copied -cne $pin) { Remove-Item -LiteralPath LogViewer\viewer.zip -Force; throw "LogViewer\viewer.zip hashes to $copied after the copy but LogViewer\UPSTREAM pins $pin" }
+          Write-Host "viewer.zip matches the pin: $copied"
+
       - name: Build
         shell: pwsh
         run: |
@@ -37,6 +115,12 @@ jobs:
           $env:PATH = $msbuildPath + ';' + $env:PATH
           nuget locals all -clear
           msbuild -v:m -restore -t:Build -p:Configuration=Release MissionPlanner.sln
+
+      - name: Check log viewer in the build output
+        shell: pwsh
+        run: |
+          if (-not (Test-Path bin\Release\net461\LogViewer\viewer.zip -PathType Leaf)) { throw "bin\Release\net461\LogViewer\viewer.zip is missing: the release would ship without the log viewer" }
+          Get-Item bin\Release\net461\LogViewer\viewer.zip | Select-Object FullName, Length
 
       - name: MAVLink protocol regression tests
         shell: pwsh
@@ -180,13 +264,7 @@ jobs:
         with:
           submodules: true
           fetch-depth: 10
-
-      - name: Cache multiple paths
-        uses: actions/cache@v4
-        with:
-          path: |
-            **/obj/**
-          key: ${{ runner.os }}-buildDebug
+          persist-credentials: false
 
       - name: Build
         shell: pwsh

@@ -2199,8 +2199,29 @@ namespace MissionPlanner.GCSViews
             }
         }
 
-        // View Log: the planner's own log browser (DHHPlanner opens no website for it)
+        // the folder View Log last opened a log from, kept between runs
+        private const string ViewLogFolderSetting = "FlightData_ViewLogFolder";
+
+        // View Log: pick a log, then the UAV Log Viewer website, in a window of its own, opens it. The picker opens in the
+        // folder the last log came from (the log folder until there is one, or if that folder has gone)
         private void BUT_logbrowse_Click(object sender, EventArgs e)
+        {
+            using (OpenFileDialog ofd = new OpenFileDialog())
+            {
+                ofd.Title = "View Log";
+                ofd.Filter = "Logs (*.bin, *.tlog)|*.bin;*.tlog|All files (*.*)|*.*";
+                var last = Settings.Instance[ViewLogFolderSetting];
+                ofd.InitialDirectory = !string.IsNullOrEmpty(last) && Directory.Exists(last) ? last : tlogdir;
+                if (ofd.ShowDialog() == DialogResult.OK && ofd.FileName != "")
+                {
+                    Settings.Instance[ViewLogFolderSetting] = Path.GetDirectoryName(ofd.FileName);
+                    LogViewerWindow.ShowLog(ofd.FileName);
+                }
+            }
+        }
+
+        // Review Log [Legacy]: the log browser View Log used to open
+        private void ReviewLogLegacy()
         {
             Form logbrowse = new LogBrowse();
             ThemeManager.ApplyThemeTo(logbrowse);
@@ -3803,7 +3824,7 @@ namespace MissionPlanner.GCSViews
                 new[]
                 {
                     new LogAction(BUT_logbrowse.Text,
-                        "Open a log in the planner's own log browser",
+                        "Pick a log (.bin or .tlog) and open it in the UAV Log Viewer, in a window of its own",
                         () => BUT_logbrowse_Click(BUT_logbrowse, EventArgs.Empty)) {Primary = true}
                 },
                 new[]
@@ -3811,6 +3832,8 @@ namespace MissionPlanner.GCSViews
                     new LogAction("Log Index",
                         "List the logs of a folder with each one's flight on the map, how long and how far it went",
                         LogIndex.ShowWindow),
+                    new LogAction("Review Log [Legacy]", "Open a log in the planner's own log browser",
+                        ReviewLogLegacy),
                     new LogAction(but_dflogtokml.Text, "Make KML and GPX files of the flights in .bin or .log logs",
                         () => but_dflogtokml_Click(but_dflogtokml, EventArgs.Empty)) {SeparatorBefore = true},
                     dataflash.FirstPersonKml,

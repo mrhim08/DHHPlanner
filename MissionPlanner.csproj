@@ -697,6 +697,10 @@
       <Link>$([System.String]::new('%(Identity)').Substring(4))</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
+    <!-- The log viewer build (made by CI, not in git): beside the exe when it is there. -->
+    <None Update="LogViewer\viewer.zip" Condition="Exists('LogViewer\viewer.zip')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
     <None Update="Drivers\chibioscomp.cat">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>

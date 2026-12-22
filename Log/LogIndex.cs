@@ -376,18 +376,16 @@ namespace MissionPlanner.Log
                 return;
             }
 
-            // DHHPlanner opens logs in the planner's own log browser, which reads .bin and .log logs; a telemetry log is
-            // played from the Logs tab's Telemetry Logs
-            if (file.EndsWith(".tlog", StringComparison.OrdinalIgnoreCase))
+            // the viewer doesn't read text logs: those go to the log browser
+            if (file.EndsWith(".log", StringComparison.OrdinalIgnoreCase))
             {
-                CustomMessageBox.Show("The log browser reads .bin and .log logs. Play a telemetry log from the Logs tab's Telemetry Logs.",
-                    "View Log");
+                var browser = new LogBrowse {logfilename = file};
+                ThemeManager.ApplyThemeTo(browser);
+                browser.Show();
                 return;
             }
 
-            var browser = new LogBrowse {logfilename = file};
-            ThemeManager.ApplyThemeTo(browser);
-            browser.Show();
+            LogViewerWindow.ShowLog(file);
         }
 
         private void DeleteSelected()

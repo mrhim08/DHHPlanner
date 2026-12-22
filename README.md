@@ -23,6 +23,7 @@ After that, an update from inside DHHPlanner deletes every `.dll` and `.exe` the
 
 - The DHH panel, a tab in the Flight Data screen: the aircraft profile for the connected vehicle and its preflight checklist. The tab only reads telemetry and sends nothing to the vehicle.
 - TitanPlanner's reworked HUD, 3D map, parameter editor, Motor Setup, USB auto-connect, offline map packs, fixed-wing autoland sequence and multi-aircraft tools.
+- DHH Log Viewer: View Log in the Logs tab opens a log in a viewer built into the app. It works offline and sends nothing to the internet.
 - DHH branding: icon, splash screen and default theme.
 - Self-update from this repository's releases.
 

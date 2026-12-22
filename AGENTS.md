@@ -360,7 +360,7 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
   (upstream's `WarningControl`, `CheckListInput` and their designers are gone: their changes go into the tables), and
   the PreFlight tab (`CheckListControl`) is a `SettingsTable` of the checks, its designer's panel left unused. The Tools
   window (`temp`) has its catalog in `temp.Layout.cs`: each designer button becomes its row's, keeping its handler, and one
-  not in `Catalog()` is listed under Other. A website in a window of its own (Motor Setup's guide; DHHPlanner has no log viewer window) is a
+  not in `Catalog()` is listed under Other. A website in a window of its own (the log viewer, Motor Setup's guide) is a
   `Controls/WebWindow` (`WebWindow.Open`, one window for each site), its page a `ConfigWebPage` in a WebView2.
 - **Windows round a map.** `Controls/WindowMap.LayOut` gives Survey, Simple Grid, Face Map, SIMULATION and Geotag Photos
   their map edge to edge beside a pane of cards, with FLY's imagery (`FollowDataMap`), zoom and scale; the three surveys
@@ -726,8 +726,10 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
   pool threads for the rows on screen and a screen each way. The pictures are `LogMap`'s (`<log>.jpg` beside each log,
   made once, at startup or by a scan): square, and one that is a long strip is taken as made before that and made
   again. Wrapping the folder and the texts are `Utilities/LogIndexText`, tested in
-  `MissionPlannerTests/Utilities/LogIndexTextTests.cs`. In DHHPlanner a row's View Log opens a .bin or .log log in the
-  planner's own `LogBrowse` (there is no UAV Log Viewer window); a .tlog is played from Telemetry Logs.
+  `MissionPlannerTests/Utilities/LogIndexTextTests.cs`.
+- **Log viewer.** View Log opens `Controls/LogViewerWindow` (a `WebWindow`) on a packaged, offline build of the UAV Log
+  Viewer (`LogViewer\viewer.zip`, pinned in `LogViewer\UPSTREAM`). How it works, what it may reach and how to keep it
+  through a Titan merge: `DHH_AGENTS.md`, "Log viewer" and "Upstream sync, both repositories".
 - **Progress windows.** `Controls/ProgressWindow` is the look `ParamLoadDialogue`, `MissionTransferDialog`, `DownloadDialog`
   and `Loading` share. The first two are over work with the vehicle, run by `Controls/WorkDialog` as
   `ProgressReporterDialogue` runs it (`IProgressReporterDialogue`: the work's window is that, never cast to the old one). `Loading` is one window for work without its own: `ShowLoading` or `ShowProgress` (a count, and a `cancel`
@@ -756,7 +758,7 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
   plugin's tab is "plugin" in `tab_opened` and a theme the user made is "custom": nothing sent may say who or where the
   user is. Tested in `MissionPlannerTests/Utilities/UsageStatsTests.cs`. DHHPlanner differs: `OptOut` is always true
   (`get => true; set { }`; the `analyticsoptout` setting has no effect), so nothing is queued or sent (`AddOnce`,
-  `AddFeature` and `UsageStats`' events included; `AppRuns` still keeps its local run files), `ApiKey` is empty, and
+  `AddFeature` and `UsageStats`' events included; `UsageStats.Start` returns at once while `OptOut` is true, so `AppRuns` keeps no run files), `ApiKey` is empty, and
   Config, Planner's opt-out box (`chk_analytics`) is hidden.
 - **Flights.** `CurrentState` records each vehicle's flight (`GetFlight`, an `ExtLibs/ArduPilot/FlightRecord`) from
   the heartbeat that arms it (or the first one heard, `ArmedBeforeConnect`) to the one that disarms it, its link's
