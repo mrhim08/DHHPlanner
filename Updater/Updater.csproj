@@ -71,6 +71,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\Utilities\FolderLinks.cs" Link="FolderLinks.cs" />
+    <Compile Include="..\Utilities\PlannerInstances.cs" Link="PlannerInstances.cs" />
     <EmbeddedResource Update="Properties\Resources.resx">
       <Generator>ResXFileCodeGenerator</Generator>
       <LastGenOutput>Resources.Designer.cs</LastGenOutput>

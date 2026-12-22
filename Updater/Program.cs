@@ -174,48 +174,104 @@ namespace Updater
         }
 
         /// <summary>
-        /// Waits up to a minute for the planner that started the update to exit: the one given by --pid=, or else
-        /// every MissionPlanner.exe running from this folder (a planner that passes no pid).
+        /// Waits up to a minute in all for the planners to exit: the one given by --pid= and every other
+        /// MissionPlanner.exe running from this folder (each holds files), or just those where no pid is given.
+        /// A copy started after the last look isn't waited for.
         /// </summary>
         private static void WaitForPlannerExit(string[] args, string path)
         {
-            var planners = new List<Process>();
-
+            int? requested = null;
             var pidArg = args.FirstOrDefault(a => a.StartsWith("--pid="));
             int pid;
             if (pidArg != null && int.TryParse(pidArg.Substring("--pid=".Length), out pid))
+                requested = pid;
+
+            var clock = Stopwatch.StartNew(); // not the system clock, which can be set back
+            var skipped = new HashSet<int>(); // ones that can't be waited for
+            while (true)
             {
-                try
-                {
-                    planners.Add(Process.GetProcessById(pid));
-                }
-                catch (ArgumentException)
-                {
-                } // already exited
-            }
-            else
-            {
+                // asked again each round: another copy may have started
+                var running = new List<KeyValuePair<int, string>>();
                 foreach (var process in Process.GetProcessesByName("MissionPlanner"))
                 {
+                    using (process)
+                    {
+                        string exe = null;
+                        try
+                        {
+                            exe = process.MainModule.FileName;
+                        }
+                        catch
+                        {
+                        } // can't read its path
+                        running.Add(new KeyValuePair<int, string>(process.Id, exe));
+                    }
+                }
+
+                Process planner = null;
+                foreach (var id in MissionPlanner.Utilities.PlannerInstances.PidsToWait(requested, running, path))
+                {
+                    if (skipped.Contains(id))
+                        continue;
+                    Process candidate = null;
                     try
                     {
-                        if (string.Equals(Path.GetDirectoryName(process.MainModule.FileName), path,
-                                StringComparison.OrdinalIgnoreCase))
-                            planners.Add(process);
-                    }
-                    catch
-                    {
-                    } // can't read its path
-                }
-            }
+                        candidate = Process.GetProcessById(id);
+                        if (!candidate.HasExited)
+                        {
+                            planner = candidate;
+                            candidate = null; // kept
+                            break;
+                        }
 
-            var deadline = DateTime.Now.AddMinutes(1);
-            foreach (var planner in planners)
-            {
-                Console.WriteLine("Waiting for MissionPlanner (" + planner.Id + ") to exit");
-                var left = (int) Math.Max(0, (deadline - DateTime.Now).TotalMilliseconds);
-                if (!planner.WaitForExit(left))
-                    Console.WriteLine("Still running, updating anyway");
+                        if (id == requested)
+                            requested = null; // gone: Windows may give its pid to another program
+                    }
+                    catch (Exception ex)
+                    {
+                        // gone already (ArgumentException), or no access
+                        if (ex is ArgumentException)
+                        {
+                            if (id == requested)
+                                requested = null;
+                        }
+                        else
+                        {
+                            Console.WriteLine("Can't wait for " + id + ": " + ex.Message);
+                            skipped.Add(id);
+                        }
+                    }
+                    finally
+                    {
+                        if (candidate != null)
+                            candidate.Dispose();
+                    }
+                }
+
+                if (planner == null)
+                    return;
+
+                using (planner)
+                {
+                    var left = (int) Math.Max(0, 60000 - clock.ElapsedMilliseconds);
+                    if (left == 0)
+                    {
+                        Console.WriteLine("Still running, updating anyway");
+                        return;
+                    }
+
+                    Console.WriteLine("Waiting for MissionPlanner (" + planner.Id + ") to exit");
+                    try
+                    {
+                        if (planner.WaitForExit(left) && planner.Id == requested)
+                            requested = null; // gone: Windows may give its pid to another program
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine("Can't wait for " + planner.Id + ": " + ex.Message);
+                        skipped.Add(planner.Id);
+                    }
+                }
             }
         }
 

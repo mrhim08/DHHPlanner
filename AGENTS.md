@@ -642,6 +642,14 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
   (`/update` or `/updatebeta` plus `--pid=<its pid>`, which the new process waits on) and quits; a declined prompt
   leaves the update undone. The admin run logs to `MissionPlanner-update.log` in the install folder, and opens the app
   through Explorer if it ends before the Updater starts. Tested in `MissionPlannerTests/Utilities/ElevatedUpdateTests.cs`.
+  `Utilities/PlannerInstances` (pure; also linked into `Updater/Updater.csproj`, so whatever it comes to need must build
+  there too) decides which `MissionPlanner.exe` copies count as running from the install folder: the path is exactly in
+  that folder (case-insensitive, trailing slash ignored, subfolders not counted, unreadable paths skipped).
+  `WaitForPlannerExit` in `Updater/Program.cs` waits for the `--pid=` process and every such copy (`PidsToWait`, looked
+  up again each round) for 60 s in all, then updates anyway; `Update.DoUpdate` refuses to start while `OtherInstances`
+  finds another copy and shows `CloseOthersMessage` (a plain `MessageBox` where `CustomMessageBox` throws: the
+  `/update` run asks before it is set up). A copy whose path can't be read (one running as admin above the Updater)
+  or one started after the last look isn't seen. Tested in `MissionPlannerTests/Utilities/PlannerInstancesTests.cs`.
 - **Installer permissions.** `wix/Program.cs` sets the install folder to the SDDL `D:PAI(A;OICI;GA;;;SY)(A;OICI;GA;;;BA)(A;OICI;GRGX;;;BU)`
   (`PermissionEx`, so `InstallerVersion` is 500): SYSTEM and Administrators full, Users read and run, inherited down,
   not inherited from the parent. The MSI has no folder page and fails when `INSTALLDIR` is not `[ProgramFilesFolder]DHHPlanner\`.

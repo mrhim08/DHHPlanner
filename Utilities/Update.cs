@@ -451,11 +451,63 @@ namespace MissionPlanner.Utilities
             return match.Groups[1].Value + (dev ? "/releases/tag/development-build" : "/releases/latest");
         }
 
+        /// <summary>How many other copies of the app run from this one's folder; 0 where that can't be told.</summary>
+        static int OtherCopies()
+        {
+            try
+            {
+                var running = new List<KeyValuePair<int, string>>();
+                foreach (var process in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(Application.ExecutablePath)))
+                {
+                    using (process)
+                    {
+                        string exe = null;
+                        try
+                        {
+                            exe = process.MainModule.FileName;
+                        }
+                        catch
+                        {
+                        } // can't read its path
+                        running.Add(new KeyValuePair<int, string>(process.Id, exe));
+                    }
+                }
+
+                using (var self = Process.GetCurrentProcess())
+                    return PlannerInstances.OtherInstances(self.Id, running,
+                        Path.GetDirectoryName(Application.ExecutablePath)).Length;
+            }
+            catch (Exception ex)
+            {
+                log.Warn("Looking for other copies", ex);
+                return 0;
+            }
+        }
+
         public static void DoUpdate()
         {
             if (Program.WindowsStoreApp)
             {
                 CustomMessageBox.Show(Strings.Not_available_when_used_as_a_windows_store_app);
+                return;
+            }
+
+            // another copy running from this folder would hold files the update replaces (asked before the admin
+            // run, which has its parent gone by then)
+            var others = OtherCopies();
+            if (others > 0)
+            {
+                var text = PlannerInstances.CloseOthersMessage(others);
+                try
+                {
+                    CustomMessageBox.Show(text);
+                }
+                catch (Exception)
+                {
+                    // the /update run asks before CustomMessageBox is set up
+                    System.Windows.Forms.MessageBox.Show(text);
+                }
+
                 return;
             }
 

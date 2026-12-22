@@ -20,7 +20,7 @@ can sit beside it.
 DHHPlanner has its own application icon, main-menu logo (a click opens the DHHPlanner GitHub page) and splash screen, and the default theme uses the DHH blue and orange accents. Plane and copter map icons are the generic ones (TitanPlanner's Tornado/Proton are not used).
 
 ## Updates and installer
-The in-app updater reads GitHub Releases of `mrhim08/DHHPlanner` (`development-build`, `DHHPlanner-<version>`). The installer only ever upgrades DHHPlanner; it never touches an installed Mission Planner or TitanPlanner, and no settings are imported from either.
+The in-app updater reads GitHub Releases of `mrhim08/DHHPlanner` (`development-build`, `DHHPlanner-<version>`). The installer only ever upgrades DHHPlanner; it never touches an installed Mission Planner or TitanPlanner, and no settings are imported from either. Updating asks you to close any other DHHPlanner running from the install folder first; the update then waits a short while for copies still open to close.
 
 The installer puts DHHPlanner only in `Program Files (x86)\DHHPlanner` (there is no folder page), and only administrators can write that folder; users can read and run it. It adds no certificate and installs no driver. When the install folder is not writable for you, the in-app update asks for Windows permission once, and DHHPlanner opens again as you, not as administrator. Installing over an older install moves its folder to `DHHPlanner old files` next to the new one, and puts it back if the install fails. The web pages in the app (AM32, EdgeTX Buddy, LRS Backpack, TitanLRS, motor diagrams) keep their browser profile in `%LOCALAPPDATA%\DHHPlanner\WebView2`, so they open from the admin-only install folder.
 
