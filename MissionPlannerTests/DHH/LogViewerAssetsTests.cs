@@ -3,9 +3,11 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using MissionPlanner.Utilities.Tests;
 
 namespace MissionPlannerTests.DHH
 {
@@ -683,14 +685,14 @@ namespace MissionPlannerTests.DHH
             return forms.GetType("Microsoft.Web.WebView2.WinForms.WebView2", true);
         }
 
-        private static void Prepare(System.Windows.Forms.Control page)
+        private static object Prepare(System.Windows.Forms.Control page)
         {
             var method = Assets().GetMethod("Prepare", BindingFlags.Public | BindingFlags.Static, null,
                 new[] {typeof(System.Windows.Forms.Control)}, null);
             Assert.IsNotNull(method, TypeName + ".Prepare(Control) is not there");
             try
             {
-                method.Invoke(null, new object[] {page});
+                return method.Invoke(null, new object[] {page});
             }
             catch (TargetInvocationException e)
             {
@@ -699,28 +701,145 @@ namespace MissionPlannerTests.DHH
             }
         }
 
-        [TestMethod]
-        public void Prepare_WebView2InsideThePage_GetsItsOwnFolderAndTheArguments()
+        private static Microsoft.Web.WebView2.Core.CoreWebView2EnvironmentOptions BrowserOptions()
         {
-            // nested: the page holds the browser in a panel, as ConfigWebPage's layout may
-            using (var page = new System.Windows.Forms.UserControl())
-            using (var panel = new System.Windows.Forms.Panel())
-            using (var view = (System.Windows.Forms.Control) Activator.CreateInstance(WebView2Type()))
+            var method = Assets().GetMethod("BrowserOptions", BindingFlags.Public | BindingFlags.NonPublic |
+                                                              BindingFlags.Static, null, Type.EmptyTypes, null);
+            Assert.IsNotNull(method, TypeName + ".BrowserOptions() is not there");
+            return (Microsoft.Web.WebView2.Core.CoreWebView2EnvironmentOptions) method.Invoke(null, null);
+        }
+
+        [TestMethod]
+        public void BrowserOptions_PassTheBrowserArguments()
+        {
+            Assert.AreEqual(BrowserArguments(), BrowserOptions().AdditionalBrowserArguments);
+        }
+
+        [TestMethod]
+        public void BrowserOptions_TurnOnCustomCrashReporting()
+        {
+            // off (the default) the browser's crashes go to Microsoft through Windows' error reporting
+            Assert.IsTrue(BrowserOptions().IsCustomCrashReportingEnabled, "IsCustomCrashReportingEnabled is false");
+        }
+
+        private static MethodBase PrepareMethod()
+        {
+            var prepare = IlReader.Find(Assets(), "Prepare");
+            Assert.IsNotNull(prepare, TypeName + ".Prepare is not there");
+            return prepare;
+        }
+
+        private static bool IsCreateAsync(IlOps.Op op)
+        {
+            return op.Member != null && op.Member.Name == "CreateAsync" &&
+                   op.Member.DeclaringType?.FullName == "Microsoft.Web.WebView2.Core.CoreWebView2Environment";
+        }
+
+        [TestMethod]
+        public void Prepare_CreatesTheEnvironmentWithItsOwnFolderAndTheBrowserOptions()
+        {
+            var ops = IlOps.Of(PrepareMethod());
+
+            int create = ops.FindIndex(a => IsCreateAsync(a));
+
+            Assert.AreNotEqual(-1, create, "Prepare doesn't call CoreWebView2Environment.CreateAsync");
+            Assert.IsTrue(create >= 3 && IlOps.Names(ops[create - 1], TypeName, "BrowserOptions"),
+                "the options CreateAsync gets are not the result of BrowserOptions(), loaded right before the call");
+            Assert.IsTrue(IlOps.Names(ops[create - 2], TypeName, "UserDataFolder"),
+                "the folder CreateAsync gets is not the result of UserDataFolder()");
+            Assert.AreEqual(OpCodes.Ldnull, ops[create - 3].Code,
+                "CreateAsync is not given the shared browser's folder");
+        }
+
+        [TestMethod]
+        public void Prepare_NoLongerStartsTheBrowserItselfOrSetsCreationProperties()
+        {
+            var touched = IlReader.Touched(PrepareMethod());
+
+            Assert.IsFalse(touched.Any(a => a.Name == "EnsureCoreWebView2Async"),
+                "Prepare still calls EnsureCoreWebView2Async: the page does that, with the environment");
+            Assert.IsFalse(touched.Any(a => a.Name == "set_CreationProperties"),
+                "Prepare still sets CreationProperties, which has no crash reporting option");
+        }
+
+        [TestMethod]
+        public void Prepare_CreatesTheEnvironmentWhileTheSharedFolderVariableIsAway()
+        {
+            var ops = IlOps.Of(PrepareMethod());
+
+            int create = ops.FindIndex(a => IsCreateAsync(a));
+            int away = ops.FindIndex(a => a.Member != null && a.Member.Name == "SetEnvironmentVariable");
+            int back = ops.FindLastIndex(a => a.Member != null && a.Member.Name == "SetEnvironmentVariable");
+
+            Assert.AreNotEqual(-1, create, "Prepare doesn't call CoreWebView2Environment.CreateAsync");
+            Assert.IsTrue(away != -1 && away < create, "the variable is not set away before CreateAsync");
+            Assert.IsTrue(back > create, "the variable is not given back after CreateAsync");
+        }
+
+        [TestMethod]
+        public void Prepare_WithTheSharedFolderVariableSet_CreatesTheEnvironmentInTheViewersOwnFolder()
+        {
+            // behavior, on a real browser environment (STA thread, message pump)
+            var original = Environment.GetEnvironmentVariable(UserDataVariable);
+            Environment.SetEnvironmentVariable(UserDataVariable, Path.Combine(_temp, "shared"));
+            string folder = null;
+            string failure = null;
+            var thread = new System.Threading.Thread(() =>
             {
-                panel.Controls.Add(view);
-                page.Controls.Add(panel);
+                try
+                {
+                    // nested: the page holds the browser in a panel, as ConfigWebPage's layout may
+                    using (var page = new System.Windows.Forms.UserControl())
+                    using (var panel = new System.Windows.Forms.Panel())
+                    using (var view = (System.Windows.Forms.Control) Activator.CreateInstance(WebView2Type()))
+                    {
+                        panel.Controls.Add(view);
+                        page.Controls.Add(panel);
 
-                Prepare(page);
+                        var result = Prepare(page);
 
-                var properties = WebView2Type().GetProperty("CreationProperties").GetValue(view, null);
-                Assert.IsNotNull(properties, "CreationProperties is not set");
-                var folder = (string) properties.GetType().GetProperty("UserDataFolder").GetValue(properties, null);
-                var arguments = (string) properties.GetType().GetProperty("AdditionalBrowserArguments")
-                    .GetValue(properties, null);
-                Assert.IsNotNull(folder, "UserDataFolder is not set");
-                Assert.AreEqual("WebView2Viewer", Path.GetFileName(folder.TrimEnd('\\', '/')));
-                Assert.AreEqual(BrowserArguments(), arguments);
+                        var task = result as
+                            System.Threading.Tasks.Task<Microsoft.Web.WebView2.Core.CoreWebView2Environment>;
+                        if (task == null)
+                        {
+                            failure = "Prepare returned " + (result == null ? "nothing" : result.GetType().Name) +
+                                      ", not a Task<CoreWebView2Environment>";
+                            return;
+                        }
+
+                        var end = DateTime.UtcNow.AddSeconds(20);
+                        while (!task.IsCompleted && DateTime.UtcNow < end)
+                        {
+                            System.Windows.Forms.Application.DoEvents();
+                            System.Threading.Thread.Sleep(10);
+                        }
+
+                        if (!task.IsCompleted || task.IsFaulted)
+                            failure = "the environment was not created: " +
+                                      (task.Exception?.GetBaseException().Message ?? "timeout after 20 seconds");
+                        else
+                            folder = task.Result.UserDataFolder;
+                    }
+                }
+                catch (Exception e)
+                {
+                    failure = e.ToString();
+                }
+            });
+            thread.SetApartmentState(System.Threading.ApartmentState.STA);
+            try
+            {
+                thread.Start();
+                Assert.IsTrue(thread.Join(60000), "the thread did not end within 60 seconds");
             }
+            finally
+            {
+                Environment.SetEnvironmentVariable(UserDataVariable, original);
+            }
+
+            Assert.IsNull(failure, failure);
+            Assert.AreEqual("WebView2Viewer", Path.GetFileName(folder.TrimEnd('\\', '/')));
+            StringAssert.Contains(folder, _ownAppName, "the folder is not under the app's own folder");
         }
 
         [TestMethod]

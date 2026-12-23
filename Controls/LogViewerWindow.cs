@@ -36,7 +36,7 @@ namespace MissionPlanner.Controls
                 : ViewerUrl + "?file=" + Uri.EscapeDataString(
                     "https://" + LogsHost + "/" + Uri.EscapeDataString(Path.GetFileName(logPath)));
 
-            protected override void BeforeFirstLoad() => DHH.Planner.LogViewerAssets.Prepare(this);
+            protected override System.Threading.Tasks.Task<CoreWebView2Environment> BrowserEnvironment() => DHH.Planner.LogViewerAssets.Prepare(this);
 
             /// <summary>Shows this log: at once, or when the page first loads.</summary>
             public void Open(string path, bool loadNow)

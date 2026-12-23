@@ -117,19 +117,28 @@ No data leaves the machine, in five layers:
 3. The browser is its own, in `%LOCALAPPDATA%\DHHPlanner\WebView2Viewer`, started with
    `--host-resolver-rules="MAP * ~NOTFOUND" --webrtc-ip-handling-policy=disable_non_proxied_udp` (no DNS, no WebRTC UDP).
    `Prepare` takes `WEBVIEW2_USER_DATA_FOLDER` away for the one call that creates the browser, because that variable
-   wins over `CreationProperties`. The spelling `--force-webrtc-...` does nothing. `Apply` refuses any browser that is
-   not in that folder.
+   wins over the folder `CreateAsync` is given. The spelling `--force-webrtc-...` does nothing. `Apply` refuses any
+   browser that is not in that folder. The browser has `IsCustomCrashReportingEnabled = true` too (`BrowserOptions()`),
+   so Windows has no report to send: with it on, 27 crashes left no Windows Error Reporting report and the dump stayed
+   on the computer (not measured with it off).
 4. CI: the `viewer` job has no permissions, `zipsha256=` in `LogViewer\UPSTREAM` pins the zip, and the Node version
    (22.24.0) is the same in `.github\workflows\main.yml` and `LogViewer\build-viewer.ps1`: change both or neither.
 5. The browser starts without its `EBWebView\Local State`: with that file kept, the browser process itself connects to
    Microsoft from the second opening on. `Prepare` waits at most 3 s for the browser of the window closed last to exit
    (`WaitForBrowser`; it writes the file back as it ends, 0.3 to 1 s after its window closed), then `DropLocalState`, then
-   creates the browser. This is in `DHH/LogViewerAssets.cs`, never in `Controls/LogViewerWindow.cs`. The page's own data stays.
+   creates the browser (`Prepare` returns the `CoreWebView2Environment` task). This is in `DHH/LogViewerAssets.cs`, never in `Controls/LogViewerWindow.cs`. The page's own data stays.
 
 Measured 2026-12-23 on WebView2 159 with the real window: 0 of 28 openings had any connection, UDP byte or DNS answer from
 outside (10 reopened after 8 s, 6 after 0.1 s, 6 after 0.5 s, 6 after 0.1 s with a 108 MB log), against 22 of 22 before
 layer 5. Loopback is blocked too. Without the arguments the browser itself sends about 20 kB each time to
 `edge.microsoft.com` and `config.edge.skype.com`. No outside page or new window can be opened from the viewer.
+Also measured 2026-12-23 with the crash option on (the browser process has `--edge-webview-disable-crash-reporting=1`):
+27 crashes in a test window with the viewer's arguments, 15 of the renderer and 12 of the browser, left no Windows Error
+Reporting event, report folder or WerFault process. The 23 on a new profile made no connection, nor did the 12 openings
+after a crash with `Local State` dropped as `Prepare` drops it (the dumps stayed as they were); with `Local State` kept,
+as a control, 6 of 6 reopenings connected. The real window, 34 more openings (20 of a Release build): 0 connections,
+0 DNS, 0 UDP bytes. The browser's net log has three UDP sockets an opening, each only a `connect` to one fixed IPv6
+address (its check that IPv6 works, which fails on this computer), with no byte sent or received.
 
 Limits:
 - Encrypted DJI logs cannot be read (that needs a key server).
@@ -138,8 +147,9 @@ Limits:
 - When the app is killed, the hard link of the last log stays until the next time a log opens.
 - A window closed before its browser is up, then reopened within a second, may connect that once (nothing of the log goes
   with it).
-- If the viewer's browser crashes, Windows may send crash data to Microsoft by its diagnostic data setting
-  (`IsCustomCrashReportingEnabled` is not set).
+- If the viewer's browser crashes, its dump stays in `%LOCALAPPDATA%\DHHPlanner\WebView2Viewer\EBWebView\Crashpad\reports`
+  (6 to 8 MB each) and nothing clears it. The app's other web pages (AM32, EdgeTX Buddy, LRS backpack, Motor Setup guide)
+  use the shared browser and do not have this option.
 - A user who sets `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` on the machine can change the arguments (that is how the net
   log below is switched on).
 
@@ -207,11 +217,13 @@ When Titan changes `Controls/LogViewerWindow.cs`, `Controls/WebWindow.cs` or `GC
 keep in DHHPlanner:
 - `ViewerUrl` is `https://viewer.dhhplanner.example/index.html`, never `titan-dynamics.github.io` (that page loads
   Google Analytics; `check-upstream.ps1` check 2 looks for it).
-- `BeforeFirstLoad() => DHH.Planner.LogViewerAssets.Prepare(this);` in the page.
+- `BrowserEnvironment() => DHH.Planner.LogViewerAssets.Prepare(this);` in the page.
 - The `DHH.Planner.LogViewerAssets.Apply(core, logPath);` line at the start of `BeforeNavigate`.
 - `LogFolder(logPath)` as the folder mapped to `LogsHost` (not the log's own folder).
-- `ConfigWebPage` must still offer `BeforeFirstLoad`, `BeforeNavigate` and `Url` to the page, and run `BeforeFirstLoad`
-  before the browser starts. If Titan renames them, adapt the hooks, not the viewer's rules.
+- `ConfigWebPage` must still offer `BrowserEnvironment`, `BeforeNavigate` and `Url` to the page, and call
+  `BrowserEnvironment` once, before `BeforeFirstLoad` and before the browser starts. `BrowserEnvironment` is DHH's
+  addition: if Titan rewrites `Activate`, add it back. If Titan renames the others, adapt the hooks, not the viewer's
+  rules. (`GCSViews/ConfigWebPageTests.cs`)
 
 If the diff against Titan goes above 8 lines, look at what grew before raising the limit in `check-upstream.ps1`.
 

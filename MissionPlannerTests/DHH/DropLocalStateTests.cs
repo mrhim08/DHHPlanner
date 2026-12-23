@@ -131,19 +131,25 @@ namespace MissionPlannerTests.DHH
             CollectionAssert.AreEquivalent(before.ToList(), Snapshot().ToList());
         }
 
+        private static bool IsCreateAsync(System.Reflection.MemberInfo a)
+        {
+            return a.Name == "CreateAsync" &&
+                   a.DeclaringType?.FullName == "Microsoft.Web.WebView2.Core.CoreWebView2Environment";
+        }
+
         [TestMethod]
-        public void PrepareDropsTheLocalStateBeforeTheBrowserIsCreated()
+        public void PrepareDropsTheLocalStateBeforeTheEnvironmentIsCreated()
         {
             var prepare = IlReader.Find(typeof(LogViewerAssets), "Prepare");
             Assert.IsNotNull(prepare, "LogViewerAssets.Prepare is not there");
             var touched = IlReader.Touched(prepare);
 
             int drop = IlReader.First(touched, a => IlReader.Is(a, "DHH.Planner.LogViewerAssets", "DropLocalState"));
-            int create = IlReader.First(touched, a => a.Name == "EnsureCoreWebView2Async");
+            int create = IlReader.First(touched, IsCreateAsync);
 
             Assert.AreNotEqual(-1, drop, "Prepare doesn't call DropLocalState");
-            Assert.AreNotEqual(-1, create, "Prepare doesn't call EnsureCoreWebView2Async");
-            Assert.IsTrue(drop < create, "Prepare calls DropLocalState after EnsureCoreWebView2Async");
+            Assert.AreNotEqual(-1, create, "Prepare doesn't call CoreWebView2Environment.CreateAsync");
+            Assert.IsTrue(drop < create, "Prepare calls DropLocalState after CreateAsync");
         }
     }
 }

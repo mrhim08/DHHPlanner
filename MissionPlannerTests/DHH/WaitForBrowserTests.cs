@@ -142,8 +142,14 @@ namespace MissionPlannerTests.DHH
             Assert.IsTrue(took < Quick, "WaitForBrowser took " + took);
         }
 
+        private static bool IsCreateAsync(System.Reflection.MemberInfo a)
+        {
+            return a.Name == "CreateAsync" &&
+                   a.DeclaringType?.FullName == "Microsoft.Web.WebView2.Core.CoreWebView2Environment";
+        }
+
         [TestMethod]
-        public void PrepareWaitsForTheLastBrowserThenDropsTheLocalStateThenCreatesTheBrowser()
+        public void PrepareWaitsForTheLastBrowserThenDropsTheLocalStateThenCreatesTheEnvironment()
         {
             var prepare = IlReader.Find(typeof(LogViewerAssets), "Prepare");
             Assert.IsNotNull(prepare, "LogViewerAssets.Prepare is not there");
@@ -151,13 +157,13 @@ namespace MissionPlannerTests.DHH
 
             int wait = IlReader.First(touched, a => IlReader.Is(a, "DHH.Planner.LogViewerAssets", "WaitForBrowser"));
             int drop = IlReader.First(touched, a => IlReader.Is(a, "DHH.Planner.LogViewerAssets", "DropLocalState"));
-            int create = IlReader.First(touched, a => a.Name == "EnsureCoreWebView2Async");
+            int create = IlReader.First(touched, IsCreateAsync);
 
             Assert.AreNotEqual(-1, wait, "Prepare doesn't call WaitForBrowser");
             Assert.AreNotEqual(-1, drop, "Prepare doesn't call DropLocalState");
-            Assert.AreNotEqual(-1, create, "Prepare doesn't call EnsureCoreWebView2Async");
+            Assert.AreNotEqual(-1, create, "Prepare doesn't call CoreWebView2Environment.CreateAsync");
             Assert.IsTrue(wait < drop, "Prepare calls WaitForBrowser after DropLocalState");
-            Assert.IsTrue(drop < create, "Prepare calls DropLocalState after EnsureCoreWebView2Async");
+            Assert.IsTrue(drop < create, "Prepare calls DropLocalState after CreateAsync");
         }
 
         private const string Assets = "DHH.Planner.LogViewerAssets";
@@ -184,16 +190,16 @@ namespace MissionPlannerTests.DHH
         }
 
         [TestMethod]
-        public void PrepareSubscribesToTheBrowserBeingUpBeforeItCreatesTheBrowser()
+        public void PrepareSubscribesToTheBrowserBeingUpBeforeItCreatesTheEnvironment()
         {
             var touched = IlReader.Touched(Prepare());
 
             int subscribe = IlReader.First(touched, a => a.Name == "add_CoreWebView2InitializationCompleted");
-            int create = IlReader.First(touched, a => a.Name == "EnsureCoreWebView2Async");
+            int create = IlReader.First(touched, IsCreateAsync);
 
             Assert.AreNotEqual(-1, subscribe, "Prepare doesn't subscribe to CoreWebView2InitializationCompleted");
-            Assert.AreNotEqual(-1, create, "Prepare doesn't call EnsureCoreWebView2Async");
-            Assert.IsTrue(subscribe < create, "Prepare subscribes after EnsureCoreWebView2Async");
+            Assert.AreNotEqual(-1, create, "Prepare doesn't call CoreWebView2Environment.CreateAsync");
+            Assert.IsTrue(subscribe < create, "Prepare subscribes after CreateAsync");
         }
 
         [TestMethod]

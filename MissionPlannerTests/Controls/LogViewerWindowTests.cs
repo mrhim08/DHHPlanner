@@ -216,15 +216,68 @@ namespace MissionPlanner.Controls.Tests
         }
 
         [TestMethod]
-        public void ThePagePreparesItsBrowserBeforeTheFirstLoad()
+        public void ThePageGetsItsBrowserEnvironmentFromPrepare()
         {
-            // the browser's folder and arguments can only be set before its CoreWebView2 exists
-            var before = Method("MissionPlanner.Controls.LogViewerWindow+Page", "BeforeFirstLoad");
+            // the browser's folder, arguments and crash reporting are options of its environment, made before the
+            // page starts its CoreWebView2 with it
+            var environment = Method("MissionPlanner.Controls.LogViewerWindow+Page", "BrowserEnvironment");
 
             Assert.IsTrue(
-                Called(before).Any(a => a.DeclaringType?.FullName == "DHH.Planner.LogViewerAssets" &&
-                                        a.Name == "Prepare"),
-                "LogViewerWindow.Page.BeforeFirstLoad doesn't call LogViewerAssets.Prepare");
+                Called(environment).Any(a => a.DeclaringType?.FullName == "DHH.Planner.LogViewerAssets" &&
+                                             a.Name == "Prepare"),
+                "LogViewerWindow.Page.BrowserEnvironment doesn't call LogViewerAssets.Prepare");
+        }
+
+        [TestMethod]
+        public void ThePageNoLongerPreparesTheBrowserInBeforeFirstLoad()
+        {
+            // the environment is made once, by BrowserEnvironment: Prepare in both would make two
+            var type = App.GetType("MissionPlanner.Controls.LogViewerWindow+Page", true);
+            var before = type.GetMethod("BeforeFirstLoad", BindingFlags.Instance | BindingFlags.Public |
+                                                           BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+
+            Assert.IsTrue(before == null || !Called(before).Any(a => a.Name == "Prepare"),
+                "LogViewerWindow.Page.BeforeFirstLoad still calls Prepare");
+        }
+
+        private sealed class BlankPage : GCSViews.ConfigurationView.ConfigWebPage
+        {
+            protected override string Url => "about:blank";
+        }
+
+        [TestMethod]
+        public void AConfigWebPageKeepsTheSharedBrowserByDefault()
+        {
+            // the page's own environment is null: the app's shared browser, as before
+            var method = typeof(GCSViews.ConfigurationView.ConfigWebPage).GetMethod("BrowserEnvironment",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+            Assert.IsNotNull(method, "ConfigWebPage.BrowserEnvironment() is not there");
+            Assert.IsTrue(method.IsFamily && method.IsVirtual && !method.IsAbstract,
+                "ConfigWebPage.BrowserEnvironment() is not protected virtual");
+
+            object task = null;
+            string failure = null;
+            var thread = new System.Threading.Thread(() =>
+            {
+                try
+                {
+                    using (var page = new BlankPage())
+                        task = method.Invoke(page, null);
+                }
+                catch (Exception e)
+                {
+                    failure = e.ToString();
+                }
+            });
+            thread.SetApartmentState(System.Threading.ApartmentState.STA);
+            thread.Start();
+            Assert.IsTrue(thread.Join(30000), "the call did not return within 30 seconds");
+
+            Assert.IsNull(failure, failure);
+            var typed = task as System.Threading.Tasks.Task<Microsoft.Web.WebView2.Core.CoreWebView2Environment>;
+            Assert.IsNotNull(typed, "BrowserEnvironment() did not return a Task<CoreWebView2Environment>");
+            Assert.IsTrue(typed.Wait(5000), "the task did not complete");
+            Assert.IsNull(typed.Result, "the default environment is not null");
         }
 
         // everything LogViewerAssets runs: its methods, and those of its nested types (lambdas, closures)

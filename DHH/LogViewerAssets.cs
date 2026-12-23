@@ -12,6 +12,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -188,19 +189,16 @@ namespace DHH.Planner
         }
 
         /// <summary>
-        /// Before the page's browser exists: gives it <see cref="BrowserArguments"/>, and a folder of its own, as
-        /// browsers with different arguments can't share one. Throws if the page has no WebView2, so it never loads.
+        /// Before the page's browser exists: makes the environment it starts from, with <see cref="BrowserArguments"/>,
+        /// <see cref="BrowserOptions"/> and a folder of its own, as browsers with different arguments can't share one.
+        /// Throws if the page has no WebView2, so it never loads.
         /// </summary>
-        public static void Prepare(Control page)
+        public static Task<CoreWebView2Environment> Prepare(Control page)
         {
             var view = Browser(page);
             if (view == null)
                 throw new InvalidOperationException("The log viewer page has no WebView2");
 
-            view.CreationProperties = new CoreWebView2CreationProperties
-            {
-                UserDataFolder = UserDataFolder(), AdditionalBrowserArguments = BrowserArguments
-            };
             // what the browser still holds stays until the next log is opened
             view.Disposed += (s, e) => ClearLogFolders(LogRoot());
             view.CoreWebView2InitializationCompleted += (s, e) =>
@@ -214,18 +212,23 @@ namespace DHH.Planner
             lastBrowser = null;
             DropLocalState(UserDataFolder());
 
-            // The variable (WebViewDataFolder sets it for the app) wins over CreationProperties. It is read during
-            // this call, so it is away only that long; the page's own EnsureCoreWebView2Async gets the same task.
+            // The variable (WebViewDataFolder sets it for the app) wins over the folder given to CreateAsync. It is read
+            // during this call, so it is away only that long; the page starts its browser from the environment returned.
             string shared = Environment.GetEnvironmentVariable(UserDataVariable);
             Environment.SetEnvironmentVariable(UserDataVariable, null);
             try
             {
-                view.EnsureCoreWebView2Async(null);
+                return CoreWebView2Environment.CreateAsync(null, UserDataFolder(), BrowserOptions());
             }
             finally
             {
                 Environment.SetEnvironmentVariable(UserDataVariable, shared);
             }
+        }
+
+        internal static CoreWebView2EnvironmentOptions BrowserOptions()
+        {
+            return new CoreWebView2EnvironmentOptions(BrowserArguments) {IsCustomCrashReportingEnabled = true};
         }
 
         private static void KeepBrowser(WebView2 view)

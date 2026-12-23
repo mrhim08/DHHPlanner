@@ -24,6 +24,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
         private readonly Panel unreachable;
         private readonly Label unreachableText;
         private bool introduced;
+        private Task<CoreWebView2Environment> environment;
         private bool navigated;
         private bool loading;
         private bool reloadPending;
@@ -72,6 +73,9 @@ namespace MissionPlanner.GCSViews.ConfigurationView
         /// </summary>
         protected virtual string UnreachableMessage => null;
 
+        /// <summary>The environment the browser starts from; the app's shared one when the task gives null.</summary>
+        protected virtual Task<CoreWebView2Environment> BrowserEnvironment() => Task.FromResult<CoreWebView2Environment>(null);
+
         /// <summary>Runs before the site first loads, for a page with something to say first.</summary>
         protected virtual void BeforeFirstLoad()
         {
@@ -103,6 +107,17 @@ namespace MissionPlanner.GCSViews.ConfigurationView
                 if (!introduced)
                 {
                     introduced = true;
+                    try
+                    {
+                        environment = BrowserEnvironment();
+                    }
+                    catch (Exception ex)
+                    {
+                        // a failed environment never falls back to the shared browser: every load awaits this
+                        environment = Task.FromException<CoreWebView2Environment>(ex);
+                        throw;
+                    }
+
                     BeforeFirstLoad();
                 }
 
@@ -113,7 +128,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
                 }
 
                 unreachable.Visible = false;
-                await webView.EnsureCoreWebView2Async(null);
+                await webView.EnsureCoreWebView2Async(await environment);
                 if (UnreachableMessage != null)
                 {
                     webView.CoreWebView2.NavigationCompleted -= NavigationCompleted;
