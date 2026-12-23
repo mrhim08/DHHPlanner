@@ -493,6 +493,7 @@ Behavior that differs from upstream because the fork fixed it:
 
 - An error while the app starts is shown and the app closes, where upstream opens a half-made window that fails again in Windows' own error box
 - DHHPlanner ends itself when its windows have closed but something still keeps it running, with the settings saved and SITL stopped
+- Closing the app with the joystick on gives every channel back to the RC, channels 9 and up too
 - The top bar's **Autohide** (its right-click menu) slides the bar down over the screen as the pointer reaches the window's top edge and back up once the pointer is off it, staying down while a list or menu opened from it is open; upstream's stayed down after the pointer left it over most of its parts
 - The parameters' loading bar under the top bar goes once they have loaded, or once the download stops moving, where upstream's could stay at nearly full for good
 - A screen's button on the top bar (or its key, F2 to F4) does nothing while that screen shows, where upstream took the screen down and built it again

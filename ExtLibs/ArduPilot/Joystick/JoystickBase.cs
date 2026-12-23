@@ -502,12 +502,29 @@ namespace MissionPlanner.Joystick
             }
         }
 
+        // ArduPilot 4.1+ releases channels 9 and up with 65534 (0 means "ignore" there); 0 for the rest
+        private ushort ReleaseValue(int channel)
+        {
+            return getJoystickAxis(channel) != joystickaxis.None ? (ushort)65534 : (ushort)0;
+        }
+
+        /// <summary>Held while a packet is written and while the release is: nothing is written after the release.</summary>
+        public readonly object SendLock = new object();
+
         public void clearRCOverride()
         {
-            // disable it, before continuing
-            this.enabled = false;
-            OnEnabledChanged();
+            lock (SendLock)
+            {
+                // disable it, before continuing
+                this.enabled = false;
+                ReleaseChannels();
+            }
 
+            OnEnabledChanged();
+        }
+
+        private void ReleaseChannels()
+        {
             MAVLink.mavlink_rc_channels_override_t rc = new MAVLink.mavlink_rc_channels_override_t();
 
             rc.target_component = Interface.MAV.compid;
@@ -521,16 +538,16 @@ namespace MissionPlanner.Joystick
             rc.chan6_raw = 0;
             rc.chan7_raw = 0;
             rc.chan8_raw = 0;
-            rc.chan9_raw = 0;
-            rc.chan10_raw = 0;
-            rc.chan11_raw = 0;
-            rc.chan12_raw = 0;
-            rc.chan13_raw = 0;
-            rc.chan14_raw = 0;
-            rc.chan15_raw = 0;
-            rc.chan16_raw = 0;
-            rc.chan17_raw = 0;
-            rc.chan18_raw = 0;
+            rc.chan9_raw = ReleaseValue(9);
+            rc.chan10_raw = ReleaseValue(10);
+            rc.chan11_raw = ReleaseValue(11);
+            rc.chan12_raw = ReleaseValue(12);
+            rc.chan13_raw = ReleaseValue(13);
+            rc.chan14_raw = ReleaseValue(14);
+            rc.chan15_raw = ReleaseValue(15);
+            rc.chan16_raw = ReleaseValue(16);
+            rc.chan17_raw = ReleaseValue(17);
+            rc.chan18_raw = ReleaseValue(18);
 
             Interface.MAV.cs.rcoverridech1 = 0;
             Interface.MAV.cs.rcoverridech2 = 0;
@@ -551,27 +568,29 @@ namespace MissionPlanner.Joystick
             Interface.MAV.cs.rcoverridech17 = 0;
             Interface.MAV.cs.rcoverridech18 = 0;
 
-            try
+            // ArduPilot 4.0 releases every channel with 0 and reads 65534 as a value: the last 3 packets are all 0
+            var zeros = new MAVLink.mavlink_rc_channels_override_t
             {
-                Interface.sendPacket(rc, Interface.MAV.sysid, Interface.MAV.compid);
-                System.Threading.Thread.Sleep(20);
-                Interface.sendPacket(rc, Interface.MAV.sysid, Interface.MAV.compid);
-                System.Threading.Thread.Sleep(20);
-                Interface.sendPacket(rc, Interface.MAV.sysid, Interface.MAV.compid);
-                System.Threading.Thread.Sleep(20);
-                Interface.sendPacket(rc, Interface.MAV.sysid, Interface.MAV.compid);
-                System.Threading.Thread.Sleep(20);
-                Interface.sendPacket(rc, Interface.MAV.sysid, Interface.MAV.compid);
-                System.Threading.Thread.Sleep(20);
-                Interface.sendPacket(rc, Interface.MAV.sysid, Interface.MAV.compid);
+                target_component = rc.target_component, target_system = rc.target_system
+            };
+            bool failed = false;
 
-                Interface.sendPacket(rc, Interface.MAV.sysid, Interface.MAV.compid);
-                Interface.sendPacket(rc, Interface.MAV.sysid, Interface.MAV.compid);
-                Interface.sendPacket(rc, Interface.MAV.sysid, Interface.MAV.compid);
-            }
-            catch (Exception ex)
+            // a packet that fails to write doesn't stop the others; the failure is logged once
+            for (int packet = 0; packet < 9; packet++)
             {
-                log.Error(ex);
+                try
+                {
+                    Interface.sendPacket(packet < 6 ? rc : zeros, Interface.MAV.sysid, Interface.MAV.compid);
+                }
+                catch (Exception ex)
+                {
+                    if (!failed)
+                        log.Error(ex);
+                    failed = true;
+                }
+
+                if (packet < 5)
+                    System.Threading.Thread.Sleep(20);
             }
         }
 

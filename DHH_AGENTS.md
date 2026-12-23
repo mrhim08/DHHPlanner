@@ -88,6 +88,10 @@ Each has a test in `MissionPlannerTests/` (the files below); after a merge, chec
   `MainV2.OnFormClosed` is `base`, `ExitGuard.Start()`, then the joystick (`JoystickBase.Stop`); `ExitGuard` ends the process
   once the windows are closed, after `Program.Finish` (once) and the settings file. (`Utilities/QuitForUpdateTests.cs`,
   `FormClosedOrderTests.cs`, `ExitGuardTests.cs`, `ProgramFinishTests.cs`, `ArduPilot/JoystickStopTests.cs`)
+  With the joystick on, `OnClosing` waits for the sender thread (`WaitForJoystickSend`, 2 s at most) before the pages are
+  disposed: if the joystick is still enabled it ends with `clearRCOverride()`, so the RC gets every channel back (the
+  sender and `clearRCOverride()` share `JoystickBase.SendLock`, so no steering packet follows a release).
+  (`ArduPilot/JoystickReleaseTests.cs`)
 - **The Updater changes every file or none**: upstream's `UpdateFiles` in `Updater/Program.cs` is `UpdateSwap` here
   (`Utilities/UpdateSwap.cs`, also linked into `Updater/Updater.csproj`); a conflict there is resolved by taking the fix
   into `UpdateSwap.cs`. `Updater/Program.cs` only calls it, with `UpdateSwap.Turn` first. `UpdateDownload.DeleteLeftovers`

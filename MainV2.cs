@@ -2673,6 +2673,7 @@ namespace MissionPlanner
             log.Info("closing joystickthread");
 
             joystickthreadrun = false;
+            WaitForJoystickSend();
 
             log.Info("closing httpthread");
 
@@ -2778,9 +2779,7 @@ namespace MissionPlanner
             if (joystick != null)
             {
                 joystickthreadrun = false;
-                var waited = Stopwatch.StartNew();
-                while (!joysendThreadExited && waited.ElapsedMilliseconds < 2000)
-                    Thread.Sleep(10);
+                WaitForJoystickSend();
 
                 joystick.Stop();
                 joystick.Dispose(); //proper clean up of joystick.
@@ -2827,6 +2826,13 @@ namespace MissionPlanner
         /// needs to be true by default so that exits properly if no joystick used.
         /// </summary>
         volatile private bool joysendThreadExited = true;
+
+        private void WaitForJoystickSend()
+        {
+            var waited = Stopwatch.StartNew();
+            while (!joysendThreadExited && waited.ElapsedMilliseconds < 2000)
+                Thread.Sleep(10);
+        }
 
         /// <summary>
         /// thread used to send joystick packets to the MAV
@@ -2988,7 +2994,10 @@ namespace MissionPlanner
                                     if (!comPort.BaseStream.IsOpen)
                                         continue;
 
-                                    if (comPort.BaseStream.BytesToWrite < 50)
+                                    var sending = joystick;
+                                    // under the joystick's lock a release (clearRCOverride) is the last word
+                                    lock (sending.SendLock)
+                                    if (sending.enabled && comPort.BaseStream.BytesToWrite < 50)
                                     {
                                         if (sitl)
                                         {
@@ -3025,7 +3034,10 @@ namespace MissionPlanner
                                     if (!comPort.BaseStream.IsOpen)
                                         continue;
 
-                                    if (comPort.BaseStream.BytesToWrite < 50)
+                                    var sending = joystick;
+                                    // under the joystick's lock a release (clearRCOverride) is the last word
+                                    lock (sending.SendLock)
+                                    if (sending.enabled && comPort.BaseStream.BytesToWrite < 50)
                                     {
                                         if (sitl)
                                         {
@@ -3050,7 +3062,30 @@ namespace MissionPlanner
                 } // cant fall out
             }
 
-            joysendThreadExited = true; //so we know this thread exited.
+            try
+            {
+                var leaving = joystick;
+                bool released = false;
+                if (leaving != null)
+                    // a release another thread is writing ends first, and none starts between the check and ours
+                    lock (leaving.SendLock)
+                        if (leaving.enabled)
+                        {
+                            leaving.clearRCOverride();
+                            released = true;
+                        }
+
+                if (released)
+                    leaving.Stop();
+            }
+            catch (Exception ex)
+            {
+                log.Error("Joystick release failed", ex);
+            }
+            finally
+            {
+                joysendThreadExited = true; //so we know this thread exited.
+            }
         }
 
         /// <summary>
