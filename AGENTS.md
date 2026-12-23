@@ -624,6 +624,12 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
   What goes wrong in `MainV2`'s constructor is shown, then ends the process (`Environment.Exit`): `Application.Exit`
   before `Application.Run` drops the thread's exception handler, and the half-made window would fail into Windows Forms'
   own exception dialog.
+- **Exit.** `MainV2.OnFormClosed` is `base`, `ExitGuard.Start()`, then the joystick (sender thread at most 2 s,
+  `JoystickBase.Stop` at most 1 s, `Dispose`): keep that order. `ExitGuard` (`#if !LIB`, Windows) ends the process once no
+  window has shown for 40 looks (20 s): logs every managed thread's stack (ClrMD on itself, no symbol server), runs
+  `Program.Finish` (SITL, restart after Reset All Settings; once), waits for the settings file to be whole, then kills
+  the process. It doesn't cover a hang while a window is on screen. `Program.handleException`'s box has Copy and OK
+  only; nothing is posted. Tested in `MissionPlannerTests/Utilities/{NoErrorReportTests,FormClosedOrderTests,ExitGuardTests,ProgramFinishTests}.cs`.
 - **Updates.** `Update.DoUpdate` hashes the installed files against the release's `checksums.txt` and fetches the
   differing ones out of `DHHPlanner.zip` with `Utilities/UpdateDownload`: it reads the zip's central directory by
   HTTP range, then each changed file's bytes (files near each other in one request) into a `.new` for `Updater.exe`,
@@ -646,10 +652,16 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
   there too) decides which `MissionPlanner.exe` copies count as running from the install folder: the path is exactly in
   that folder (case-insensitive, trailing slash ignored, subfolders not counted, unreadable paths skipped).
   `WaitForPlannerExit` in `Updater/Program.cs` waits for the `--pid=` process and every such copy (`PidsToWait`, looked
-  up again each round) for 60 s in all, then updates anyway; `Update.DoUpdate` refuses to start while `OtherInstances`
+  up again each round) for 60 s in all, then returns false and the Updater changes nothing and opens nothing; `Update.DoUpdate` refuses to start while `OtherInstances`
   finds another copy and shows `CloseOthersMessage` (a plain `MessageBox` where `CustomMessageBox` throws: the
   `/update` run asks before it is set up). A copy whose path can't be read (one running as admin above the Updater)
   or one started after the last look isn't seen. Tested in `MissionPlannerTests/Utilities/PlannerInstancesTests.cs`.
+  `Utilities/UpdateSwap` (also linked into `Updater/Updater.csproj`; the framework and `FolderLinks` only) is the Updater's
+  swap: every `*.new` in place or none (`Outcome` Updated, PutBack, Damaged), `Turn(folder)` (a named mutex) keeps to one
+  Updater per folder, `tlogThumbnailHandler*` and `updater.exe` are left for the app. `UpdateDownload.DeleteLeftovers`
+  deletes every `*.new` this update doesn't need before the download; one that can't go fails it. `Update.QuitForUpdate`
+  closes `MainV2` (`Application.Exit` only with no main window), so `OnClosing` saves the settings. Tested in
+  `MissionPlannerTests/Utilities/{UpdateSwapTests,UpdateSwapTurnTests,UpdateDownloadLeftoverTests,QuitForUpdateTests}.cs`.
 - **Installer permissions.** `wix/Program.cs` sets the install folder to the SDDL `D:PAI(A;OICI;GA;;;SY)(A;OICI;GA;;;BA)(A;OICI;GRGX;;;BU)`
   (`PermissionEx`, so `InstallerVersion` is 500): SYSTEM and Administrators full, Users read and run, inherited down,
   not inherited from the parent. The MSI has no folder page and fails when `INSTALLDIR` is not `[ProgramFilesFolder]DHHPlanner\`.

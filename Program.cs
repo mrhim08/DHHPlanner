@@ -791,6 +791,24 @@ namespace MissionPlanner
                 Console.ReadLine();
             }
 
+            Finish();
+        }
+
+        private static int _finishing;
+        private static readonly ManualResetEventSlim _finished = new ManualResetEventSlim(false);
+
+        /// <summary>
+        /// The last work of a run, done once. Called by the main thread and by ExitGuard: the second waits for the
+        /// first to be done, so it doesn't end the process halfway, but not forever.
+        /// </summary>
+        internal static void Finish()
+        {
+            if (Interlocked.Exchange(ref _finishing, 1) != 0)
+            {
+                _finished.Wait(5000);
+                return;
+            }
+
             try
             {
                 // kill sim background process if its still running
@@ -811,6 +829,8 @@ namespace MissionPlanner
 
             if (_restartResettingSettings)
                 StartAgainResettingSettings();
+
+            _finished.Set();
         }
 
         private static string SerialPort_GetDeviceName(string port)

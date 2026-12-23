@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Security.Principal;
+using MissionPlanner.Utilities;
 
 namespace Updater
 {
@@ -19,9 +20,6 @@ namespace Updater
         // planner's usage statistics as it next starts (AppRuns)
         private const string ResultArg = "--result=";
 
-        // set when a file couldn't be moved for want of permission
-        private static bool accessDenied;
-
         /// <summary>
         /// The main entry point for the application.
         /// </summary>
@@ -29,8 +27,6 @@ namespace Updater
         private static void Main(string[] args)
         {
             bool elevated = args.Contains(ElevatedArg);
-            if (elevated)
-                NoteElevated(args);
 
             OperatingSystem os = Environment.OSVersion;
 
@@ -43,75 +39,124 @@ namespace Updater
 
             string path = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
 
+            // one Updater at a time in this folder
+            var turn = UpdateSwap.Turn(path);
+            if (turn == null)
+            {
+                Console.WriteLine("Another update of DHHPlanner is already running.");
+                return;
+            }
+
+            if (elevated)
+                NoteElevated(args);
+
             // the planner holds its files (open .pdb files can't be moved) until it has exited
-            WaitForPlannerExit(args, path);
+            if (!WaitForPlannerExit(args, path))
+            {
+                // given back before the wait: a window left open must not keep a later update out
+                turn.Dispose();
+                Console.WriteLine("DHHPlanner is still running. Close it, then update again.");
+                WaitForKey();
+                return;
+            }
 
             // give 1 second grace
             System.Threading.Thread.Sleep(1000);
 
-            //UpdateFiles(path);
+            var swap = new UpdateSwap(path, Console.WriteLine);
+            var outcome = swap.Run();
 
-            if (!UpdateFiles(path))
+            // given back here, not after the waits for a key: a window left open must not keep a later update out, and
+            // the copy started as admin below needs the turn
+            turn.Dispose();
+
+            // The updater runs as the user, which the install folder normally allows. Where it refuses, ask once
+            // to do it as admin; everything is put back, so that copy does the whole update.
+            if (outcome == UpdateSwap.Outcome.PutBack && swap.AccessDenied && !elevated && !MAC &&
+                RestartElevated(args, path))
+                return;
+
+            if (outcome == UpdateSwap.Outcome.Damaged)
             {
-                // The updater runs as the user, which the install folder normally allows. Where it refuses, ask once
-                // to do it as admin; that copy carries on from the files left to move.
-                if (accessDenied && !elevated && !MAC && RestartElevated(args, path))
-                    return;
-
-                Console.WriteLine("Update failed, please try it later.");
-                Console.WriteLine("Press any key to continue.");
-                Console.ReadKey();
+                Console.WriteLine();
+                Console.WriteLine("The update failed, and these files could not be put back:");
+                foreach (var file in swap.NotPutBack)
+                    Console.WriteLine("  " + file);
+                Console.WriteLine("Run DHHPlanner-Installer.msi to install DHHPlanner again before you use it.");
+                WaitForKey();
+                return;
             }
-            else
+
+            if (outcome == UpdateSwap.Outcome.PutBack)
             {
-                try
+                Console.WriteLine();
+                Console.WriteLine("The update failed, and the previous version is back. Update again later.");
+                Console.WriteLine("If DHHPlanner doesn't open, run DHHPlanner-Installer.msi to install it again.");
+            }
+
+            OpenPlanner(path, elevated);
+
+            if (outcome == UpdateSwap.Outcome.PutBack)
+                WaitForKey();
+        }
+
+        private static void OpenPlanner(string path, bool elevated)
+        {
+            try
+            {
+                System.Diagnostics.Process P = new System.Diagnostics.Process();
+                if (MAC)
                 {
-                    Directory.GetFiles(path, "*.old").ForEach(a =>
-                    {
-                        try
-                        {
-                            File.SetAttributes(a, FileAttributes.Normal);
-                            File.Delete(a);
-                        }
-                        catch (Exception ex)
-                        {
-                            Console.WriteLine(ex);
-                        }
-                    });
-
-                    System.Diagnostics.Process P = new System.Diagnostics.Process();
-                    if (MAC)
-                    {
-                        P.StartInfo.WorkingDirectory = path;
-                        P.StartInfo.FileName = "mono";
-                        P.StartInfo.Arguments =
-                            " \"" + Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location) +
-                            Path.DirectorySeparatorChar + "MissionPlanner.exe\"";
-                    }
-                    else if (elevated || RunningAsAdmin())
-                    {
-                        // Through Explorer, which starts it as the signed-in user rather than as admin. Also when this
-                        // updater was started by a planner running as admin, so the planner doesn't stay that way.
-                        P.StartInfo.WorkingDirectory = path;
-                        // by full path: the shell looks in the app's folder first for a bare name
-                        P.StartInfo.FileName = Path.Combine(
-                            Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
-                        P.StartInfo.Arguments = "\"" + Path.Combine(path, "MissionPlanner.exe") + "\"";
-                    }
-                    else
-                    {
-                        P.StartInfo.WorkingDirectory = path;
-                        P.StartInfo.FileName = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location) +
-                                               Path.DirectorySeparatorChar + "MissionPlanner.exe";
-                        P.StartInfo.Arguments = "";
-                    }
-
-                    Console.WriteLine("Start " + P.StartInfo.FileName + " with " + P.StartInfo.Arguments);
-                    P.Start();
+                    P.StartInfo.WorkingDirectory = path;
+                    P.StartInfo.FileName = "mono";
+                    P.StartInfo.Arguments =
+                        " \"" + Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location) +
+                        Path.DirectorySeparatorChar + "MissionPlanner.exe\"";
                 }
-                catch
+                else if (elevated || RunningAsAdmin())
                 {
-                } // likely file didnt exist
+                    // Through Explorer, which starts it as the signed-in user rather than as admin. Also when this
+                    // updater was started by a planner running as admin, so the planner doesn't stay that way.
+                    P.StartInfo.WorkingDirectory = path;
+                    // by full path: the shell looks in the app's folder first for a bare name
+                    P.StartInfo.FileName = Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+                    P.StartInfo.Arguments = "\"" + Path.Combine(path, "MissionPlanner.exe") + "\"";
+                }
+                else
+                {
+                    P.StartInfo.WorkingDirectory = path;
+                    P.StartInfo.FileName = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location) +
+                                           Path.DirectorySeparatorChar + "MissionPlanner.exe";
+                    P.StartInfo.Arguments = "";
+                }
+
+                Console.WriteLine("Opening DHHPlanner: " + P.StartInfo.FileName + " " + P.StartInfo.Arguments);
+                P.Start();
+            }
+            catch (Exception ex)
+            {
+                // likely the file isn't there
+                Console.WriteLine("DHHPlanner could not be opened: " + ex.Message);
+            }
+        }
+
+        /// <summary>Keeps the window open until a key is pressed, so its text can be read; no console, no wait.</summary>
+        private static void WaitForKey()
+        {
+            Console.WriteLine("Press any key to close this window.");
+            try
+            {
+                // not one pressed while the update ran
+                while (Console.KeyAvailable)
+                    Console.ReadKey(true);
+                Console.ReadKey(true);
+            }
+            catch (InvalidOperationException)
+            {
+            }
+            catch (IOException)
+            {
             }
         }
 
@@ -176,9 +221,9 @@ namespace Updater
         /// <summary>
         /// Waits up to a minute in all for the planners to exit: the one given by --pid= and every other
         /// MissionPlanner.exe running from this folder (each holds files), or just those where no pid is given.
-        /// A copy started after the last look isn't waited for.
+        /// A copy started after the last look isn't waited for. False when one still runs after that minute.
         /// </summary>
-        private static void WaitForPlannerExit(string[] args, string path)
+        private static bool WaitForPlannerExit(string[] args, string path)
         {
             int? requested = null;
             var pidArg = args.FirstOrDefault(a => a.StartsWith("--pid="));
@@ -249,16 +294,13 @@ namespace Updater
                 }
 
                 if (planner == null)
-                    return;
+                    return true;
 
                 using (planner)
                 {
                     var left = (int) Math.Max(0, 60000 - clock.ElapsedMilliseconds);
                     if (left == 0)
-                    {
-                        Console.WriteLine("Still running, updating anyway");
-                        return;
-                    }
+                        return false;
 
                     Console.WriteLine("Waiting for MissionPlanner (" + planner.Id + ") to exit");
                     try
@@ -273,109 +315,6 @@ namespace Updater
                     }
                 }
             }
-        }
-
-        private static bool UpdateFiles(string directory)
-        {
-            bool all_done = true;
-            try
-            {
-                string[] files = Directory.GetFiles(directory);
-
-                Console.WriteLine("dir: " + directory);
-
-                //cleanup old
-                foreach (string file in files)
-                {
-                    if (file.ToLower().EndsWith(".old"))
-                    {
-                        try
-                        {
-                            File.Delete(file);
-                        }
-                        catch (Exception ex)
-                        {
-                            Console.WriteLine(ex);
-                            try
-                            {
-                                File.SetAttributes(file, FileAttributes.Normal);
-                                File.Delete(file);
-                            }
-                            catch (Exception ex2)
-                            {
-                                Console.WriteLine(ex2);
-                            }
-                        }
-                    }
-                }
-
-                foreach (string file in files)
-                {
-                    if (file.ToLower().EndsWith(".new") && file.ToLower() != ".new") // cant move ".new" to ""
-                    {
-                        Console.WriteLine("\t file: " + file);
-
-                        bool done = false;
-                        for (int try_count = 0; try_count < 10 && !done; try_count++) // try no more than 5 times
-                        {
-                            if (file.ToLower().Contains("updater.exe"))
-                            {
-                                // cant self update on windows
-                                done = true;
-                                break;
-                            }
-
-                            try
-                            {
-                                var oldfile = file.Remove(file.Length - 4) + ".old";
-                                var newfile = file.Remove(file.Length - 4);
-
-
-                                Console.Write("Move: " + file + " TO " + newfile);
-                                // move existing to .old
-                                if (File.Exists(newfile))
-                                    File.Move(newfile, oldfile);
-                                // move .new to existing
-                                File.Move(file, newfile);
-                                done = true;
-                                Console.WriteLine(" Done.");
-                            }
-                            catch (Exception ex)
-                            {
-                                if (ex is UnauthorizedAccessException)
-                                    accessDenied = true;
-                                Console.WriteLine(file + " Failed.");
-                                Console.WriteLine(ex);
-                                System.Threading.Thread.Sleep(500);
-                                // normally in use by explorer.exe
-                                if (file.ToLower().Contains("tlogthumbnailhandler"))
-                                    done = true;
-                            }
-                        }
-
-                        all_done = all_done && done;
-                    }
-                }
-            }
-            catch
-            {
-            }
-
-            foreach (string subdir in Directory.GetDirectories(directory))
-            {
-                // not a junction or symbolic link, which can lead out of the install folder
-                if (!MissionPlanner.Utilities.FolderLinks.IsLink(subdir))
-                    all_done = all_done && UpdateFiles(subdir);
-            }
-
-            return all_done;
-            //P.StartInfo.RedirectStandardOutput = true;
-        }
-
-        public static void ForEach<T>(this IEnumerable<T> enumerable, Action<T> action)
-        {
-            foreach (T obj in enumerable)
-                action(obj);
         }
     }
 }

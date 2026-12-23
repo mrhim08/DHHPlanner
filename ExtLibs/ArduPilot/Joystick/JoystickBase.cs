@@ -1310,6 +1310,19 @@ namespace MissionPlanner.Joystick
             return true;
         }
 
+        /// <summary>
+        /// Ends the reading thread and waits for it, at most 1 second. Tells nobody: no EnabledChanged, nothing sent to
+        /// the vehicle.
+        /// </summary>
+        public void Stop()
+        {
+            enabled = false;
+
+            var last = loopThread;
+            if (last != null && last.IsAlive && last != Thread.CurrentThread)
+                last.Join(1000);
+        }
+
         public abstract bool IsJoystickValid();
         public abstract IMyJoystickState GetCurrentState();
 

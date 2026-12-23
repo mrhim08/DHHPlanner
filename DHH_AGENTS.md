@@ -84,6 +84,15 @@ Each has a test in `MissionPlannerTests/` (the files below); after a merge, chec
 - **The error box sends nothing**: `Program.handleException` shows `ShowWithCopy` with OK and Copy only: no question, no
   POST, no `vps.oborne.me`, no `mail.php`. Its stack code is `ExitGuard`'s now. (`Utilities/NoErrorReportTests.cs`: neither
   string is in the build, so a merge that brings the report back turns it red)
+- **The app closes whole and ends**: `Update.QuitForUpdate` closes `MainV2` (`Application.Exit` only with no main window);
+  `MainV2.OnFormClosed` is `base`, `ExitGuard.Start()`, then the joystick (`JoystickBase.Stop`); `ExitGuard` ends the process
+  once the windows are closed, after `Program.Finish` (once) and the settings file. (`Utilities/QuitForUpdateTests.cs`,
+  `FormClosedOrderTests.cs`, `ExitGuardTests.cs`, `ProgramFinishTests.cs`, `ArduPilot/JoystickStopTests.cs`)
+- **The Updater changes every file or none**: upstream's `UpdateFiles` in `Updater/Program.cs` is `UpdateSwap` here
+  (`Utilities/UpdateSwap.cs`, also linked into `Updater/Updater.csproj`); a conflict there is resolved by taking the fix
+  into `UpdateSwap.cs`. `Updater/Program.cs` only calls it, with `UpdateSwap.Turn` first. `UpdateDownload.DeleteLeftovers`
+  clears stale `*.new` before the download, and fails it when one can't go. (`Utilities/UpdateSwapTests.cs`,
+  `UpdateSwapTurnTests.cs`, `UpdateDownloadLeftoverTests.cs`)
 
 ## Log viewer
 View Log (FLY, Logs tab; a row of the Log Index) opens `Controls/LogViewerWindow`: DHH Log Viewer, an offline build of

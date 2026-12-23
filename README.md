@@ -17,7 +17,7 @@ Run the new MSI once. An in-app update cannot lock the folder of these older ins
 
 The old install folder is moved to `DHHPlanner old files`, next to the new one (an earlier folder of that name becomes `DHHPlanner old files <number>`). If you had your own plugins, copy them back to `Program Files (x86)\DHHPlanner` (as administrator), then delete the old folder. If setup says it could not move the old folder, close DHHPlanner and every Explorer window and run it again.
 
-After that, an update from inside DHHPlanner deletes every `.dll` and `.exe` the release does not list, in every subfolder, including plugins you added; copy them back after each in-app update. Updating by MSI keeps them.
+After that, an update from inside DHHPlanner deletes every `.dll` and `.exe` the release does not list, in every subfolder, including plugins you added; copy them back after each in-app update. Updating by MSI keeps them. If an in-app update fails, DHHPlanner puts the previous version back and opens again: update again, and if it does not open, run `DHHPlanner-Installer.msi`. If the update's window was closed halfway, run `Updater.exe` in the install folder again to finish it.
 
 ## Main features
 

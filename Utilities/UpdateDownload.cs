@@ -169,18 +169,26 @@ namespace MissionPlanner.Utilities
             // which differ from the installed copy (and from a .new fetched before)
             var check = listed.Where(a => !a.File.EndsWith("files.html", StringComparison.OrdinalIgnoreCase)).ToList();
             var changed = new ConcurrentBag<ListedFile>();
+            // the .new files the Updater is to put in place, fetched before or about to be
+            var keep = new ConcurrentBag<string> {PathOf("checksums.txt") + ".new"};
             int compared = 0;
             Parallel.ForEach(check,
                 new ParallelOptions {CancellationToken = cancel, MaxDegreeOfParallelism = Environment.ProcessorCount},
                 item =>
                 {
                     var path = PathOf(item.File);
-                    if (!Update.MD5File(path, item.Hash) && !Update.MD5File(path + ".new", item.Hash))
-                        changed.Add(item);
+                    if (!Update.MD5File(path, item.Hash))
+                    {
+                        keep.Add(path + ".new");
+                        if (!Update.MD5File(path + ".new", item.Hash))
+                            changed.Add(item);
+                    }
+
                     _checkingLine = string.Format("Comparing the installed files ({0} of {1})",
                         Interlocked.Increment(ref compared), check.Count);
                 });
             log.InfoFormat("Update: {0} of {1} files differ", changed.Count, check.Count);
+            DeleteLeftovers(keep);
             if (changed.IsEmpty)
                 return;
 
@@ -206,6 +214,38 @@ namespace MissionPlanner.Utilities
 
             foreach (var run in runs)
                 FetchRun(run, wanted, cancel);
+        }
+
+        /// <summary>
+        /// Deletes every .new under the folder but those to keep (full paths): the Updater would put a stale one in
+        /// place. One that can't be deleted, and is still there, ends the download with an IOException naming it.
+        /// </summary>
+        private void DeleteLeftovers(IEnumerable<string> keep)
+        {
+            var kept = new HashSet<string>(keep, StringComparer.OrdinalIgnoreCase);
+            foreach (var file in Update.FilesUnder(Path.GetFullPath(_directory), "*.new"))
+            {
+                // the pattern also finds longer extensions (.newer)
+                if (!file.EndsWith(".new", StringComparison.OrdinalIgnoreCase) || kept.Contains(file))
+                    continue;
+
+                try
+                {
+                    File.SetAttributes(file, FileAttributes.Normal);
+                    File.Delete(file);
+                    log.Info("Update: deleted the leftover " + file);
+                }
+                catch (Exception ex) when (ex is FileNotFoundException || ex is DirectoryNotFoundException)
+                {
+                    // gone by itself in between: nothing left to put in place
+                }
+                catch (Exception ex)
+                {
+                    log.Warn("Update: could not delete the leftover " + file, ex);
+                    // no inner exception: Reason would show that one's message instead
+                    throw new IOException("Could not delete " + file + ", left by an earlier update: " + ex.Message);
+                }
+            }
         }
 
         internal void FetchRun(ZipRun run, Dictionary<ZipEntryInfo, ListedFile> wanted, CancellationToken cancel)

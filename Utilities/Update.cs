@@ -120,16 +120,20 @@ namespace MissionPlanner.Utilities
                 UpdaterStarted = true;
                 log.Info("Quitting existing process");
 
-                QuitForUpdate(frmProgressReporter);
+                QuitForUpdate(MainV2.instance, frmProgressReporter);
             }
         }
 
-        static void QuitForUpdate(IProgressReporterDialogue frmProgressReporter)
+        /// <summary>
+        /// Closes the main window as the user does, so it saves the settings and closes the links, which
+        /// Application.Exit skips. The admin run of an update has no main window and just exits.
+        /// </summary>
+        internal static void QuitForUpdate(Form main, IProgressReporterDialogue frmProgressReporter)
         {
-            if (frmProgressReporter != null)
+            if (main != null && main.IsHandleCreated && !main.IsDisposed)
+                main.BeginInvoke((Action) main.Close);
+            else if (frmProgressReporter != null)
                 frmProgressReporter.BeginInvoke((Action)delegate { Application.Exit(); });
-            else if (MainV2.instance != null && MainV2.instance.IsHandleCreated)
-                MainV2.instance.BeginInvoke((Action) Application.Exit);
             else
                 Application.Exit();
         }
@@ -521,7 +525,7 @@ namespace MissionPlanner.Utilities
                         Process.GetCurrentProcess().Id);
                     log.Info("Starting " + info.FileName + " with " + info.Arguments + " as admin");
                     if (ElevatedUpdate.TryStart(info, Process.Start))
-                        QuitForUpdate(null);
+                        QuitForUpdate(MainV2.instance, null);
                     else
                         log.Info("The admin prompt was declined, not updating");
                 }

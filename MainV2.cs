@@ -2770,13 +2770,19 @@ namespace MissionPlanner
         {
             base.OnFormClosed(e);
 
+#if !LIB
+            ExitGuard.Start();
+#endif
             Console.WriteLine("MainV2_FormClosed");
 
             if (joystick != null)
             {
-                while (!joysendThreadExited)
+                joystickthreadrun = false;
+                var waited = Stopwatch.StartNew();
+                while (!joysendThreadExited && waited.ElapsedMilliseconds < 2000)
                     Thread.Sleep(10);
 
+                joystick.Stop();
                 joystick.Dispose(); //proper clean up of joystick.
             }
         }
