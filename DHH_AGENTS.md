@@ -81,6 +81,9 @@ Each has a test in `MissionPlannerTests/` (the files below); after a merge, chec
 - **No page of Titan's website is in the app**: the TitanLRS web flasher (`ConfigTitanLRS.cs` and its line in
   `InitialSetup.cs`) is not here. If Titan changes that file, git reports a modify/delete conflict: delete it again.
   (`Controls/LogViewerWindowTests.cs`, `check-upstream.ps1` check 2)
+- **The error box sends nothing**: `Program.handleException` shows `ShowWithCopy` with OK and Copy only: no question, no
+  POST, no `vps.oborne.me`, no `mail.php`. Its stack code is `ExitGuard`'s now. (`Utilities/NoErrorReportTests.cs`: neither
+  string is in the build, so a merge that brings the report back turns it red)
 
 ## Log viewer
 View Log (FLY, Logs tab; a row of the Log Index) opens `Controls/LogViewerWindow`: DHH Log Viewer, an offline build of
