@@ -3,6 +3,7 @@
 // host don't pass WebResourceRequested (measured), so what the page may read there is what the host maps: the viewer's
 // folder, and a folder holding only the log shown (LogFolder). The handlers keep it from the rest (ViewerNetworkPolicy).
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -21,8 +22,9 @@ namespace DHH.Planner
     {
         public const string ViewerUrl = "https://viewer.dhhplanner.example/index.html";
 
-        // Measured: with these two no DNS query, socket or STUN packet leaves the machine. No proxy is needed, and
-        // the --force-webrtc-... spelling of the second does nothing.
+        // Measured: with these two, and without an old Local State (DropLocalState), no DNS query, socket or STUN
+        // packet leaves the machine. No proxy is needed, and the --force-webrtc-... spelling of the second does
+        // nothing.
         public const string BrowserArguments =
             "--host-resolver-rules=\"MAP * ~NOTFOUND\" --webrtc-ip-handling-policy=disable_non_proxied_udp";
 
@@ -40,6 +42,9 @@ namespace DHH.Planner
 
         private static readonly ConditionalWeakTable<CoreWebView2, State> states =
             new ConditionalWeakTable<CoreWebView2, State>();
+
+        // the browser of the window opened last (UI thread only)
+        private static Process lastBrowser;
 
         /// <summary>
         /// Unpacks the viewer zip into <c>rootFolder\hash8</c> (hash8: the zip's SHA-256, 8 hex digits) unless that
@@ -198,6 +203,16 @@ namespace DHH.Planner
             };
             // what the browser still holds stays until the next log is opened
             view.Disposed += (s, e) => ClearLogFolders(LogRoot());
+            view.CoreWebView2InitializationCompleted += (s, e) =>
+            {
+                if (e.IsSuccess)
+                    KeepBrowser(view);
+            };
+            // the browser of the window closed last writes its state back as it ends
+            WaitForBrowser(lastBrowser);
+            lastBrowser?.Dispose();
+            lastBrowser = null;
+            DropLocalState(UserDataFolder());
 
             // The variable (WebViewDataFolder sets it for the app) wins over CreationProperties. It is read during
             // this call, so it is away only that long; the page's own EnsureCoreWebView2Async gets the same task.
@@ -210,6 +225,60 @@ namespace DHH.Planner
             finally
             {
                 Environment.SetEnvironmentVariable(UserDataVariable, shared);
+            }
+        }
+
+        private static void KeepBrowser(WebView2 view)
+        {
+            try
+            {
+                var browser = Process.GetProcessById((int) view.CoreWebView2.BrowserProcessId);
+                // opened now, so that Windows doesn't give its pid to another process
+                var handle = browser.Handle;
+                lastBrowser?.Dispose();
+                lastBrowser = browser;
+            }
+            catch (Exception e)
+            {
+                log.Warn("The log viewer's browser process could not be opened", e);
+            }
+        }
+
+        /// <summary>
+        /// Waits at most 3 seconds for a browser (null: none) to exit. The messages it sends to this thread as it ends
+        /// are still answered.
+        /// </summary>
+        internal static void WaitForBrowser(Process browser)
+        {
+            try
+            {
+                if (browser != null && !browser.WaitForExit(3000))
+                    log.Warn("The log viewer's last browser is still running");
+            }
+            catch (Exception e)
+            {
+                log.Warn("The log viewer's last browser could not be waited for", e);
+            }
+        }
+
+        /// <summary>
+        /// Deletes the browser-wide state of the last run: a browser that starts with it connects to Microsoft. The
+        /// page's own data stays.
+        /// </summary>
+        public static void DropLocalState(string userDataFolder)
+        {
+            try
+            {
+                var file = new FileInfo(Path.Combine(userDataFolder, "EBWebView", "Local State"));
+                if (!file.Exists)
+                    return;
+                if (file.IsReadOnly)
+                    file.IsReadOnly = false;
+                file.Delete();
+            }
+            catch (Exception e)
+            {
+                log.Warn("The log viewer's browser state could not be deleted", e);
             }
         }
 

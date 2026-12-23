@@ -101,7 +101,7 @@ How it works:
 - `LogViewerWindow.cs` is Titan's file with a few lines changed (`check-upstream.ps1` allows 8). `ViewerNetworkPolicy`
   (pure logic) decides which requests and navigations are allowed; `LogViewerAssets.Apply` installs the filters (requests, navigations, new windows) before each navigation.
 
-No data leaves the machine, in four layers:
+No data leaves the machine, in five layers:
 1. The viewer has no outside code or address: a CSP in its `index.html`, and `scripts/check-dist.mjs` in the fork
    fails the build on any forbidden string or channel.
 2. The window may only reach `viewer.dhhplanner.example` and the one log (`ViewerNetworkPolicy`).
@@ -112,16 +112,25 @@ No data leaves the machine, in four layers:
    not in that folder.
 4. CI: the `viewer` job has no permissions, `zipsha256=` in `LogViewer\UPSTREAM` pins the zip, and the Node version
    (22.24.0) is the same in `.github\workflows\main.yml` and `LogViewer\build-viewer.ps1`: change both or neither.
+5. The browser starts without its `EBWebView\Local State`: with that file kept, the browser process itself connects to
+   Microsoft from the second opening on. `Prepare` waits at most 3 s for the browser of the window closed last to exit
+   (`WaitForBrowser`; it writes the file back as it ends, 0.3 to 1 s after its window closed), then `DropLocalState`, then
+   creates the browser. This is in `DHH/LogViewerAssets.cs`, never in `Controls/LogViewerWindow.cs`. The page's own data stays.
 
-Measured on WebView2 159: 0 DNS lookups, 0 TCP connections and 0 UDP bytes to the outside while a log was open;
-loopback is blocked too. Without the arguments the browser itself sends about 20 kB each time to `edge.microsoft.com`
-and `config.edge.skype.com`. No outside page or new window can be opened from the viewer.
+Measured 2026-12-23 on WebView2 159 with the real window: 0 of 28 openings had any connection, UDP byte or DNS answer from
+outside (10 reopened after 8 s, 6 after 0.1 s, 6 after 0.5 s, 6 after 0.1 s with a 108 MB log), against 22 of 22 before
+layer 5. Loopback is blocked too. Without the arguments the browser itself sends about 20 kB each time to
+`edge.microsoft.com` and `config.edge.skype.com`. No outside page or new window can be opened from the viewer.
 
 Limits:
 - Encrypted DJI logs cannot be read (that needs a key server).
 - No satellite imagery: only the bundled NaturalEarth base map.
 - Graphs in a window of their own and links to other sites are blocked.
 - When the app is killed, the hard link of the last log stays until the next time a log opens.
+- A window closed before its browser is up, then reopened within a second, may connect that once (nothing of the log goes
+  with it).
+- If the viewer's browser crashes, Windows may send crash data to Microsoft by its diagnostic data setting
+  (`IsCustomCrashReportingEnabled` is not set).
 - A user who sets `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` on the machine can change the arguments (that is how the net
   log below is switched on).
 
@@ -131,7 +140,8 @@ file of that name is overwritten), start DHHPlanner, open a log, close the windo
 file for DNS, socket and UDP events. Expect no DNS, no TCP and no UDP payload to the outside. Requests the browser itself starts to config.edge.skype.com, which fail, and a few UDP_CONNECT entries with error -109 and no bytes sent are normal. The tool that reads it is
 internal and not in the repository. Clear the variable afterwards.
 
-Tests: `Controls/LogViewerWindowTests.cs`, `DHH/LogViewerAssetsTests.cs`, `DHH/ViewerNetworkPolicyTests.cs`,
+Tests: `Controls/LogViewerWindowTests.cs`, `DHH/LogViewerAssetsTests.cs`, `DHH/DropLocalStateTests.cs`,
+`DHH/WaitForBrowserTests.cs`, `DHH/ViewerNetworkPolicyTests.cs`,
 `Utilities/UsageStatsOptOutTests.cs`.
 
 ## Upstream sync, both repositories
