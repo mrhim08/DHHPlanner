@@ -105,20 +105,25 @@ Each has a test in `MissionPlannerTests/` (the files below); after a merge, chec
   first and raises `EnabledChanged` under that lock. It then sends the release to the link, vehicle and stream it read
   at the call, nothing if the joystick is enabled again by the time it has the lock, and no more once a packet finds it
   enabled again. Every steering and release packet of the joystick is checked under `MAVLinkInterface.writelock` just
-  before it is written, with the link's stream it was built for: a steering packet (`SendSteering`, both branches of
-  `joysticksend`) needs `enabled`, a release packet of Disconnect no stop, one of `clearRCOverride()` a joystick not
-  enabled again. So a steering packet that was waiting for that lock is not written after `TurnOff`, a release packet
-  not after the stop, nor one of `clearRCOverride()` once the joystick is enabled again, and none goes into a stream the
-  link is given later (a reconnect reuses the same `MAVLinkInterface`). The joystick stays off after a reconnect until
-  Enable. Limits: a write already in the old stream's `Write` cannot be called back; the `BaseStream` setter takes no
-  lock, so a short gap is left between the check and the write; a link stuck for more than 2 s does not get the release
-  of Disconnect, and the vehicle's override ends by `RC_OVERRIDE_TIME`, unless that is -1 (never), when the last sticks
-  stay held; the release of `clearRCOverride()` has no time limit (Disable, on the window's thread, waits until a stuck
-  link comes free). For a merge from upstream: take `SendLock` before `writelock`, never the other way round, and no
-  lock in `TurnOff`; keep `SendSteering` in the two sends of `joysticksend`; every steering and release packet of the
-  joystick raises `OnPacketSent` under the link's write lock, so a handler added there that waits for the window's
-  thread (a synchronous `Invoke`) would hold the sender and the release; the two handlers there are, `MAVLinkFieldGraph`
-  and `MAVLinkInspectorControl`, only store the packet.
+  before it is written, with the link's stream it was built for: a steering packet (`SendSteering`, in the
+  RC_CHANNELS_OVERRIDE send and the MANUAL_CONTROL send of `joysticksend`; in SITL mode each calls `SITL.rcinput()`
+  instead, a UDP datagram to the simulator and not a packet on the link) needs `enabled`, a release packet of Disconnect
+  no stop, one of `clearRCOverride()` a joystick not enabled again. So a steering packet that was waiting for that lock
+  is not written after `TurnOff`, a release packet not after the stop, nor one of `clearRCOverride()` once the joystick
+  is enabled again, and none goes into a stream the link is given later (a reconnect reuses the same
+  `MAVLinkInterface`). The joystick stays off after a reconnect until Enable. Limits: a write already in the old
+  stream's `Write` cannot be called back; the `BaseStream` setter takes no lock, so a short gap is left between the
+  check and the write; a link stuck for more than 2 s gets no more of the release of Disconnect once it is stopped
+  (packets written before the stop may have arrived); if none did, the vehicle's override ends by `RC_OVERRIDE_TIME`,
+  unless that is -1 (never), when the last sticks stay held; the release of `clearRCOverride()` has no time limit
+  (Disable, on the window's thread, waits until a stuck link comes free). For a merge from upstream: take `SendLock`
+  before `writelock`, never the other way round, and no lock in `TurnOff`;
+  keep `SendSteering` in the two sends of `joysticksend`; every steering and release packet of the joystick raises
+  `OnPacketSent` under the link's write lock, so a handler added there must not wait for the window's thread (a
+  synchronous `Invoke`), or it holds the sender and the release; the handlers there now, in `MAVLinkFieldGraph` and
+  `MAVLinkInspectorControl`, only store the packet. Closing the app raises `EnabledChanged` under `SendLock`, so a
+  handler added there must not wait for the window's thread either; the one there now, in `ToolStripJoystickButton`,
+  only posts to it (`BeginInvoke`).
   (`ArduPilot/JoystickReleaseTests.cs`)
 - **The Updater changes every file or none**: upstream's `UpdateFiles` in `Updater/Program.cs` is `UpdateSwap` here
   (`Utilities/UpdateSwap.cs`, also linked into `Updater/Updater.csproj`); a conflict there is resolved by taking the fix
@@ -174,9 +179,15 @@ address (its check that IPv6 works, which fails on this computer), with no byte 
 The other web pages, measured 2026-12-23 on WebView2 159 with a `ConfigWebPage` using the default
 `BrowserEnvironment()` in a test window on `about:blank`: the browser process has
 `--edge-webview-disable-crash-reporting=1`, also in a folder first opened without the option (3 of 3). 24 crashes, 18 of
-the renderer and 6 of the browser, left no Windows Error Reporting event, report folder or WerFault process, no TCP
-connection of the crash handler to outside the computer was seen, and each left one dump. After
+the renderer and 6 of the browser, left no Windows Error Reporting event, report folder or WerFault process. No TCP
+connection of the crash handler to outside the computer was seen. Each crash left one dump. After
 `Browsers.ClearCrashDumps` the browser opened again in the same folder and a new crash left a dump (3 of 3).
+Measured again on 2026-12-24 with the same result: 30 crashes, 22 of the renderer and 8 of the browser, left no Windows
+Error Reporting event, report folder or WerFault process, and no TCP connection of the crash handler to outside the
+computer was seen; each left one dump. The option was on in a folder first opened without it (3 of 3). After
+`Browsers.ClearCrashDumps` the browser opened again in the same folder and a new crash left a dump (4 of 4; in one, a
+browser dump lay between two renderer dumps and did not fit, and the clearing deleted it and the older one too, though
+that one would have fit).
 
 Limits:
 - Encrypted DJI logs cannot be read (that needs a key server).
@@ -192,9 +203,19 @@ Limits:
   `WEBVIEW2_USER_DATA_FOLDER` names. When the app opens, `Browsers.ClearCrashDumps` (`Program.Start`) keeps each
   browser folder's files there with the extension `.dmp` within 30 MB (`Browsers.DumpLimit`), the newest; a dump made while
   the app runs stays until the next time it opens. (`DHH/BrowsersTests.cs`)
-- At each of 27 openings measured 2026-12-23, at least 2 or 3 connections of the browser of those other pages to port
-  443 outside the computer were seen, whether or not a crash followed (by a watcher that looks every 50 ms, so the
-  number seen is not the most there were; not looked into further). Only View Log's browser is set up to make none.
+- The browser of those other pages (the WebView2 runtime, on `about:blank`) makes TCP connections to port 443 outside
+  the computer: 2 or 3 at each of 62 openings of a test window, measured on 2026-12-23 (29) and 2026-12-24 (33), whether
+  or not a crash followed. The test's watcher read the TCP and UDP tables about 16 times a second for the 16 to 45 s of
+  an opening, so there may have been more. They went to 23 addresses, each in a block registered to Microsoft
+  Corporation (ARIN): 22 in ranges Microsoft publishes for its Microsoft 365 services, and the 23rd (150.171.22.17),
+  which is not in that list, the address `config.edge.skype.com` resolved to on 2026-12-24. None is in a block that
+  these hosts, taken from the URLs in TitanPlanner's code, resolved to that day: `titandynamics.aero` and
+  `titan-dynamics.github.io` (GitHub's addresses), `us.i.posthog.com` (its usage statistics; Amazon's) and `github.com`,
+  where Titan's repository and updates are. Not known: the names asked for, what was sent, whose service is behind an
+  address (a block registered to Microsoft can hold a server one of its cloud customers rents; `github.com` was in two
+  such blocks that day, neither a block these 23 are in), and where the UDP socket seen at 6 of the openings sent, if it
+  did (the UDP table has no remote address). This is the browser alone: what the app's own code sends was not measured
+  here (its usage statistics are off, `Tracking.OptOut`). Only View Log's browser is set up to make none.
 - If the app's shared browser environment cannot be created (no WebView2 runtime), a page that is open keeps that error
   until it is opened again.
 - A user who sets `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` on the machine can change the arguments (that is how the net

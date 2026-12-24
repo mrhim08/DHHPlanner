@@ -2833,9 +2833,9 @@ namespace MissionPlanner
         /// <summary>
         /// Turns the joystick off here, then gives the channels back before its link closes, to the vehicle and stream
         /// the link has at the call, read here on the calling thread. Does nothing unless the joystick is on and the
-        /// link is the one it sends to, open. Waits at most 2 seconds for the release; then it is stopped and sends
-        /// nothing more. Returns the release it started, done or still running, so the caller can tell when one left
-        /// running has ended; null when there was nothing to release, or on an error.
+        /// link is the one it sends to, open. Waits at most 2 seconds for the release; then it is stopped and writes
+        /// no further packet. Returns the release it started, done or still running, so the caller can tell when one
+        /// left running has ended; null when there was nothing to release, or on an error.
         /// </summary>
         internal static Task ReleaseJoystickFor(MAVLinkInterface link)
         {
@@ -2855,7 +2855,7 @@ namespace MissionPlanner
                 // off on this thread: a steering packet waiting for the link's write lock is not written after it
                 stick.TurnOff(link);
 
-                // the packets on a pool thread: a link stuck in a write holds the send lock and must not hold the window
+                // packets on a pool thread: a link stuck in a write holds the send lock and must not hold up the window
                 // the link, vehicle and stream are fixed for the whole release: a late packet never reaches another
                 var stop = new CancellationTokenSource();
                 var release = Task.Run(() => stick.ReleaseChannels(link, mav, stream, stop.Token));

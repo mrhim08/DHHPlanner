@@ -532,7 +532,8 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
   is its cards and `SettingsTable`s, whose cells read `MainV2.joystick`'s configuration as they are drawn (`ShowAll` for
   another); `OpenPage`/`ClosePage` run as Setup shows or leaves it, `ButtonFunctions` names the buttons' functions, and one
   with settings opens a `JoyButtonDialog`, a `CardWindow`. Disable, a lost joystick and closing the app
-  (`joysticksend`, as its loop ends) go through `clearRCOverride()`, Disconnect through `ReleaseChannels`: 9 RC_CHANNELS_OVERRIDE packets, the first 6 with channels 1-8 at 0 and any
+  (`joysticksend`, as its loop ends) go through `clearRCOverride()`, Disconnect through `ReleaseChannels`:
+  9 RC_CHANNELS_OVERRIDE packets, the first 6 with channels 1-8 at 0 and any
   channel 9-18 with an axis at 65534 (ArduPilot 4.1+ reads 0 there as "ignore" and 65534 as release; 4.0 releases on 0
   and reads 65534 as a value), the last 3 all 0. The sender and `clearRCOverride()` share `JoystickBase.SendLock`, so no
   steering packet follows a release until the joystick is enabled again. Disable, a lost joystick and Disconnect turn
@@ -552,13 +553,13 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
   `SendRelease`) is checked under `MAVLinkInterface.writelock` just before it is written: a steering packet still needs
   `enabled`, a release packet of Disconnect no stop, one of `clearRCOverride()` a joystick not enabled again, and each
   the stream it was built for. The sender's `sitl` branch is not one of these: `SITL.rcinput()` gives the simulator its
-  RC input directly, not as a packet on the link. So a packet that was waiting for that lock is not written after
-  `TurnOff` or the stop, nor a release packet of `clearRCOverride()` once the joystick is enabled again, and none goes
-  into a stream the link is given later, but for a short gap: the `BaseStream` setter takes no lock (`DHH_AGENTS.md`).
-  An `OnPacketSent` handler runs under that lock for every steering and release packet of the joystick, since the
-  joystick holds it around `sendPacket` (upstream raises the event after its own block of that lock,
-  `ExtLibs/ArduPilot/Mavlink/MAVLinkInterface.cs`: "callback outside of lock"), and must not wait for the window's
-  thread. A write already in the stream's `Write` cannot be called back.
+  RC input directly, not as a packet on the link. So a steering packet that was waiting for that lock is not
+  written after `TurnOff`, a release packet of Disconnect not after the stop, nor one of `clearRCOverride()` once the
+  joystick is enabled again, and none goes into a stream the link is given later, but for a short gap: the
+  `BaseStream` setter takes no lock (`DHH_AGENTS.md`). An `OnPacketSent` handler runs under that lock for every
+  steering and release packet of the joystick, since the joystick holds it around `sendPacket` (upstream raises the
+  event after its own block of that lock, `ExtLibs/ArduPilot/Mavlink/MAVLinkInterface.cs`: "callback outside of lock"),
+  and must not wait for the window's thread. A write already in the stream's `Write` cannot be called back.
   A configuration belongs to a vehicle type and a joystick (`JoystickBase.LoadConfig`, files `joystickaxis<type>-<joystick>.xml` and `joystickbuttons...`, `ConfigFileName`); upstream's one per type (`joystickaxisArduPlane.xml`, no joystick) is read for a joystick without its own and never written, so a Mission Planner data folder still works. With none for the type, `LoadConfig` starts from the defaults: never another vehicle type's file, nor the file with no type (that is the type Other vehicles'); only `DefaultConfigType` uses `NewestSaved`, for the type alone. `JoystickSetup.OpenConfigJoystick` loads again when the joystick or the connected vehicle's type differs from the one held, `FollowVehicle` goes to the connected vehicle's type whenever the joystick is not enabled and holds another (after Disable, or a joystick that stopped on its own), not only when the type changes, and not while a window is open over the page, and Enable (`BUT_enable_Click`, also `ToggleEnabled` while the page is open) calls `FollowVehicle` before `start`, so it runs the connected vehicle's type without waiting for the timer. A vehicle reads as the type of the last one (`APMFirmware`) until its heartbeat, so the type is the connected vehicle's (`VehicleConfigType`), else the one last saved for (`joystick_config_type`). `JoystickSetup.Open` keeps one window (without the page's title: `CardPage.ShowsTitle`), and the page edits the same `MainV2.joystick` through Enable and Disable (`start` loads only for another joystick). The naming has tests in `MissionPlannerTests/ArduPilot/JoystickConfigFileTests.cs`. `Joystick/JoystickDevices` lists the joysticks after MainV2's `DeviceChanged` notifications (or `/dev/input` changing on Linux) on a worker thread, never by polling, for the window and the toolbar's `Controls/ToolStripJoystickButton` (after `toolStripVehicleState`, which `Refit`s around it; a picture box hosted on the bar, since a ToolStrip spends the first click on one of its own items activating the window while another is active; its menu and the GPS's are both `Controls/ToolbarIconMenu`, so the two icons open, close and look alike), which follows `JoystickBase.EnabledChanged` (raised by `start`, `clearRCOverride` and `TurnOff`) and enables through `JoystickSetup.ToggleEnabled`.
 - **Answers on a shared link.** Several requests and the telemetry read a link at once, and a packet goes to whichever reads
   it, so a request must not wait for its answer in what `readPacketAsync` returns: take it from a subscription, which hears
