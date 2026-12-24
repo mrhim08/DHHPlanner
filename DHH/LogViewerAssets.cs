@@ -347,7 +347,7 @@ namespace DHH.Planner
             return Path.Combine(LocalRoot(), "LogViewerLog");
         }
 
-        private static string UserDataFolder()
+        internal static string UserDataFolder()
         {
             return Path.Combine(LocalRoot(), "WebView2Viewer");
         }

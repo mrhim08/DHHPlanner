@@ -49,17 +49,27 @@ namespace MissionPlannerTests.DHH
                          Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                              _ownAppName)
                      })
+                Remove(folder);
+        }
+
+        // a browser of the folder may still be ending: tried again for up to 10 seconds
+        private static void Remove(string folder)
+        {
+            for (var i = 0; i < 40 && Directory.Exists(folder); i++)
+            {
                 try
                 {
-                    if (Directory.Exists(folder))
-                        Directory.Delete(folder, true);
+                    Directory.Delete(folder, true);
                 }
                 catch (IOException)
                 {
+                    System.Threading.Thread.Sleep(250);
                 }
                 catch (UnauthorizedAccessException)
                 {
+                    System.Threading.Thread.Sleep(250);
                 }
+            }
         }
 
         private static Type Assets()

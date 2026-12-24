@@ -456,6 +456,8 @@ namespace MissionPlanner
             DataCleanup.Start();
 
 #if !LIB
+            System.Threading.Tasks.Task.Run(() => DHH.Planner.Browsers.ClearCrashDumps());
+
             if (Directory.Exists(Application.StartupPath + Path.DirectorySeparatorChar + "gdal"))
                 gdalSetup = Task.Run(() => (IGDAL) new GDAL.GDAL());
 #endif

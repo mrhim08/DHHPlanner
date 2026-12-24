@@ -171,6 +171,12 @@ after a crash with `Local State` dropped as `Prepare` drops it (the dumps stayed
 as a control, 6 of 6 reopenings connected. The real window, 34 more openings (20 of a Release build): 0 connections,
 0 DNS, 0 UDP bytes. The browser's net log has three UDP sockets an opening, each only a `connect` to one fixed IPv6
 address (its check that IPv6 works, which fails on this computer), with no byte sent or received.
+The other web pages, measured 2026-12-23 on WebView2 159 with a `ConfigWebPage` using the default
+`BrowserEnvironment()` in a test window on `about:blank`: the browser process has
+`--edge-webview-disable-crash-reporting=1`, also in a folder first opened without the option (3 of 3). 24 crashes, 18 of
+the renderer and 6 of the browser, left no Windows Error Reporting event, report folder or WerFault process, no TCP
+connection of the crash handler to outside the computer was seen, and each left one dump. After
+`Browsers.ClearCrashDumps` the browser opened again in the same folder and a new crash left a dump (3 of 3).
 
 Limits:
 - Encrypted DJI logs cannot be read (that needs a key server).
@@ -180,8 +186,17 @@ Limits:
 - A window closed before its browser is up, then reopened within a second, may connect that once (nothing of the log goes
   with it).
 - If the viewer's browser crashes, its dump stays in `%LOCALAPPDATA%\DHHPlanner\WebView2Viewer\EBWebView\Crashpad\reports`
-  (6 to 8 MB each) and nothing clears it. The app's other web pages (AM32, EdgeTX Buddy, LRS backpack, Motor Setup guide)
-  use the shared browser and do not have this option.
+  (5 to 9 MB each as measured, on the browser of the other pages). The app's other web pages (AM32, EdgeTX Buddy, LRS
+  backpack, Motor Setup guide) have the option too:
+  `ConfigWebPage.BrowserEnvironment()` returns `Browsers.SharedEnvironment()` (`Browsers.SharedOptions()`), in the folder
+  `WEBVIEW2_USER_DATA_FOLDER` names. When the app opens, `Browsers.ClearCrashDumps` (`Program.Start`) keeps each
+  browser folder's files there with the extension `.dmp` within 30 MB (`Browsers.DumpLimit`), the newest; a dump made while
+  the app runs stays until the next time it opens. (`DHH/BrowsersTests.cs`)
+- At each of 27 openings measured 2026-12-23, at least 2 or 3 connections of the browser of those other pages to port
+  443 outside the computer were seen, whether or not a crash followed (by a watcher that looks every 50 ms, so the
+  number seen is not the most there were; not looked into further). Only View Log's browser is set up to make none.
+- If the app's shared browser environment cannot be created (no WebView2 runtime), a page that is open keeps that error
+  until it is opened again.
 - A user who sets `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` on the machine can change the arguments (that is how the net
   log below is switched on).
 
@@ -250,6 +265,8 @@ keep in DHHPlanner:
 - `ViewerUrl` is `https://viewer.dhhplanner.example/index.html`, never `titan-dynamics.github.io` (that page loads
   Google Analytics; `check-upstream.ps1` check 2 looks for it).
 - `BrowserEnvironment() => DHH.Planner.LogViewerAssets.Prepare(this);` in the page.
+- The default `ConfigWebPage.BrowserEnvironment()` is `DHH.Planner.Browsers.SharedEnvironment();` (the other pages'
+  crash data stays on the computer).
 - The `DHH.Planner.LogViewerAssets.Apply(core, logPath);` line at the start of `BeforeNavigate`.
 - `LogFolder(logPath)` as the folder mapped to `LogsHost` (not the log's own folder).
 - `ConfigWebPage` must still offer `BrowserEnvironment`, `BeforeNavigate` and `Url` to the page, and call

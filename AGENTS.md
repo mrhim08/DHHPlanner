@@ -780,7 +780,8 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
   the app's own logs in the data folder within 100 MB (`network.log`, which app.config has .NET write every web request
   to; `MissionPlanner.log`, of which log4net keeps 30 for every day; `trace.log`) and deletes zips that have been
   unpacked. A new log or download the app leaves there belongs in it. Flight logs, map tiles and elevation data are the
-  user's and aren't touched. Tested in `MissionPlannerTests/Utilities/DataCleanupTests.cs`.
+  user's and aren't touched. `DHH/Browsers.ClearCrashDumps`, started beside it in `Program.Start` (when the app opens),
+  keeps each web browser folder's crash dump files (extension exactly `.dmp`) within 30 MB. Tested in `MissionPlannerTests/Utilities/DataCleanupTests.cs`; `Browsers.ClearCrashDumps` in `MissionPlannerTests/DHH/BrowsersTests.cs`.
 - **Usage statistics.** `ExtLibs/Utilities/Tracking.cs`, with upstream's public API, sends the anonymous statistics to
   PostHog in batches from the thread pool: `$screen`, `firmware_upload` (after the flash, with its `result`), `timing`
   and `$exception` (each distinct one once a run, its message without paths, IPs or the user name), person-less under

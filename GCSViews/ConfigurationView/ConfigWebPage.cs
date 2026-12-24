@@ -73,8 +73,8 @@ namespace MissionPlanner.GCSViews.ConfigurationView
         /// </summary>
         protected virtual string UnreachableMessage => null;
 
-        /// <summary>The environment the browser starts from; the app's shared one when the task gives null.</summary>
-        protected virtual Task<CoreWebView2Environment> BrowserEnvironment() => Task.FromResult<CoreWebView2Environment>(null);
+        /// <summary>The environment the browser starts from; by default the app's, which keeps a browser crash's data on the computer.</summary>
+        protected virtual Task<CoreWebView2Environment> BrowserEnvironment() => DHH.Planner.Browsers.SharedEnvironment();
 
         /// <summary>Runs before the site first loads, for a page with something to say first.</summary>
         protected virtual void BeforeFirstLoad()

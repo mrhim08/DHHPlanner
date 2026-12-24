@@ -213,6 +213,152 @@ namespace MissionPlanner.GCSViews.ConfigurationView.Tests
                 "the browser's user data folder " + when + " is not the page's own environment's");
         }
 
+        // a page that keeps BrowserEnvironment() as ConfigWebPage has it
+        private sealed class DefaultPage : ConfigWebPage
+        {
+            protected override string Url => "about:blank";
+        }
+
+        // the command line of one process, read from Windows by its id
+        private static string CommandLineOf(int processId)
+        {
+            var shell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+            var start = new ProcessStartInfo(shell, "-NoProfile -NonInteractive -Command \"" +
+                                                    "(Get-CimInstance Win32_Process -Filter 'ProcessId=" + processId +
+                                                    "').CommandLine\"")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true
+            };
+            using (var shellProcess = Process.Start(start))
+            {
+                // read on another thread, so that the 30 seconds are real; a shell that outlives them is ended here
+                var output = shellProcess.StandardOutput.ReadToEndAsync();
+                if (!output.Wait(30000) || !shellProcess.WaitForExit(10000))
+                {
+                    try
+                    {
+                        shellProcess.Kill();
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        // it ended meanwhile
+                    }
+
+                    Assert.Fail("setup: reading the command line of process " + processId + " took over 30 seconds");
+                }
+
+                return output.Result;
+            }
+        }
+
+        // The word at offset 8 of the browser's Crashpad settings.dat: 0x1000 with IsCustomCrashReportingEnabled, 0x1001
+        // without it (measured); bit 0 is 1 when the reports are sent. The browser writes it as it starts.
+        private static uint? CrashpadSettings(string userDataFolder)
+        {
+            var path = Path.Combine(userDataFolder, "EBWebView", "Crashpad", "settings.dat");
+            try
+            {
+                using (var file = new FileStream(path, FileMode.Open, FileAccess.Read,
+                           FileShare.ReadWrite | FileShare.Delete))
+                {
+                    var bytes = new byte[file.Length];
+                    int read = file.Read(bytes, 0, bytes.Length);
+                    return read >= 12 ? BitConverter.ToUInt32(bytes, 8) : (uint?) null;
+                }
+            }
+            catch (IOException)
+            {
+                return null;
+            }
+        }
+
+        private static void WaitForAboutBlank(ConfigWebPage page)
+        {
+            page.Activate();
+            Pump(60000, () => !(bool) LoadingField.GetValue(page) && CoreOf(page) != null);
+            Assert.IsNotNull(CoreOf(page), "the page started no browser");
+            Pump(10000, () => CoreOf(page).Source == "about:blank");
+            Assert.AreEqual("about:blank", CoreOf(page).Source, "about:blank did not load");
+        }
+
+        [TestMethod]
+        public void AnOrdinaryPageRunsItsBrowserInTheFolderOfTheVariableWithTheCrashReportsKept()
+        {
+            OnAnStaThread(() =>
+            {
+                using (var page = new DefaultPage())
+                {
+                    WaitForAboutBlank(page);
+                    var core = CoreOf(page);
+
+                    Assert.AreEqual(Path.GetFullPath(profile).TrimEnd('\\').ToLowerInvariant(),
+                        Path.GetFullPath(core.Environment.UserDataFolder).TrimEnd('\\').ToLowerInvariant(),
+                        "the browser's user data folder is not the one " + ProfileVariable + " names");
+
+                    // For a diagnosis only (Crashpad's own format is not the app's to assert): the settings word, 0x1000
+                    // with IsCustomCrashReportingEnabled and 0x1001 without it as measured, read until it reads the same
+                    // twice, as the browser may still be writing the file.
+                    uint? settings = null;
+                    uint? before = null;
+                    Pump(5000, () =>
+                    {
+                        settings = CrashpadSettings(profile);
+                        bool same = settings != null && settings == before;
+                        before = settings;
+                        if (!same)
+                            Pump(250);
+                        return same;
+                    });
+                    var word = settings == null ? "not written" : "0x" + settings.Value.ToString("X");
+
+                    // with IsCustomCrashReportingEnabled the browser process has this switch from its start
+                    var line = CommandLineOf((int) core.BrowserProcessId);
+                    Assert.IsTrue(line.IndexOf("msedgewebview2", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                                  line.IndexOf(Path.GetFileName(profile), StringComparison.OrdinalIgnoreCase) >= 0,
+                        "setup: the command line of process " + core.BrowserProcessId + " is not the browser's of " +
+                        "this profile: " + line);
+                    Assert.IsTrue(line.IndexOf("--edge-webview-disable-crash-reporting",
+                            StringComparison.OrdinalIgnoreCase) >= 0,
+                        "the browser's command line has no --edge-webview-disable-crash-reporting, so " +
+                        "IsCustomCrashReportingEnabled is off (Crashpad settings word: " + word + "): " + line);
+                }
+            });
+        }
+
+        // a guard: two of them, one folder, one set of options
+        [TestMethod]
+        public void TwoOrdinaryPagesOpenAtOnceInOneFolderBothLoad()
+        {
+            OnAnStaThread(() =>
+            {
+                using (var first = new DefaultPage())
+                using (var second = new DefaultPage())
+                {
+                    first.Activate();
+                    second.Activate();
+                    Pump(60000, () => !(bool) LoadingField.GetValue(first) && !(bool) LoadingField.GetValue(second) &&
+                                      CoreOf(first) != null && CoreOf(second) != null);
+
+                    Assert.IsNotNull(CoreOf(first), "the first page started no browser");
+                    Assert.IsNotNull(CoreOf(second), "the second page started no browser");
+                    Pump(10000, () => CoreOf(first).Source == "about:blank" && CoreOf(second).Source == "about:blank");
+                    Assert.AreEqual("about:blank", CoreOf(first).Source, "the first page did not load");
+                    Assert.AreEqual("about:blank", CoreOf(second).Source, "the second page did not load");
+
+                    // one browser, in the folder of the variable
+                    var expected = Path.GetFullPath(profile).TrimEnd('\\').ToLowerInvariant();
+                    foreach (var core in new[] {CoreOf(first), CoreOf(second)})
+                        Assert.AreEqual(expected,
+                            Path.GetFullPath(core.Environment.UserDataFolder).TrimEnd('\\').ToLowerInvariant(),
+                            "a page's user data folder is not the one " + ProfileVariable + " names");
+                    Assert.AreEqual(CoreOf(first).BrowserProcessId, CoreOf(second).BrowserProcessId,
+                        "the two pages run in different browser processes");
+                }
+            });
+        }
+
         [TestMethod]
         public void AnOrdinaryPageAsksForItsEnvironmentOnceAndBeforeTheFirstLoad()
         {

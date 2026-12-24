@@ -240,44 +240,21 @@ namespace MissionPlanner.Controls.Tests
                 "LogViewerWindow.Page.BeforeFirstLoad still calls Prepare");
         }
 
-        private sealed class BlankPage : GCSViews.ConfigurationView.ConfigWebPage
-        {
-            protected override string Url => "about:blank";
-        }
-
         [TestMethod]
-        public void AConfigWebPageKeepsTheSharedBrowserByDefault()
+        public void AConfigWebPageGetsTheAppsSharedBrowserEnvironmentByDefault()
         {
-            // the page's own environment is null: the app's shared browser, as before
+            // read from the IL: calling it would create a browser environment, and this test makes none
             var method = typeof(GCSViews.ConfigurationView.ConfigWebPage).GetMethod("BrowserEnvironment",
                 BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
             Assert.IsNotNull(method, "ConfigWebPage.BrowserEnvironment() is not there");
             Assert.IsTrue(method.IsFamily && method.IsVirtual && !method.IsAbstract,
                 "ConfigWebPage.BrowserEnvironment() is not protected virtual");
 
-            object task = null;
-            string failure = null;
-            var thread = new System.Threading.Thread(() =>
-            {
-                try
-                {
-                    using (var page = new BlankPage())
-                        task = method.Invoke(page, null);
-                }
-                catch (Exception e)
-                {
-                    failure = e.ToString();
-                }
-            });
-            thread.SetApartmentState(System.Threading.ApartmentState.STA);
-            thread.Start();
-            Assert.IsTrue(thread.Join(30000), "the call did not return within 30 seconds");
-
-            Assert.IsNull(failure, failure);
-            var typed = task as System.Threading.Tasks.Task<Microsoft.Web.WebView2.Core.CoreWebView2Environment>;
-            Assert.IsNotNull(typed, "BrowserEnvironment() did not return a Task<CoreWebView2Environment>");
-            Assert.IsTrue(typed.Wait(5000), "the task did not complete");
-            Assert.IsNull(typed.Result, "the default environment is not null");
+            var shared = App.GetType("DHH.Planner.Browsers", false);
+            Assert.IsNotNull(shared, "DHH.Planner.Browsers is not in " + App.GetName().Name);
+            Assert.IsTrue(
+                Called(method).Any(a => a.DeclaringType == shared && a.Name == "SharedEnvironment"),
+                "ConfigWebPage.BrowserEnvironment() doesn't return Browsers.SharedEnvironment()");
         }
 
         // everything LogViewerAssets runs: its methods, and those of its nested types (lambdas, closures)
