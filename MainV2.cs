@@ -1848,6 +1848,9 @@ namespace MissionPlanner
 
             try
             {
+                // the channels go back to the RC while the link is still open
+                ReleaseJoystickFor(comPort);
+
                 if (speechEngine != null) // cancel all pending speech
                     speechEngine.SpeakAsyncCancelAll();
 
@@ -2827,6 +2830,50 @@ namespace MissionPlanner
         /// </summary>
         volatile private bool joysendThreadExited = true;
 
+        /// <summary>
+        /// Turns the joystick off here, then gives the channels back before its link closes, to the vehicle and stream
+        /// the link has at the call, read here on the calling thread. Does nothing unless the joystick is on and the
+        /// link is the one it sends to, open. Waits at most 2 seconds for the release; then it is stopped and sends
+        /// nothing more. Returns the release it started, done or still running, so the caller can tell when one left
+        /// running has ended; null when there was nothing to release, or on an error.
+        /// </summary>
+        internal static Task ReleaseJoystickFor(MAVLinkInterface link)
+        {
+            try
+            {
+                var stick = joystick;
+                if (stick == null || !stick.enabled || link == null || !ReferenceEquals(link, comPort))
+                    return null;
+
+                // the release's stream and vehicle, read once here before anything changes: a stream the link is
+                // given, or a vehicle it selects, from here on gets nothing of it
+                var stream = link.BaseStream;
+                if (stream == null || !stream.IsOpen)
+                    return null;
+                var mav = link.MAV;
+
+                // off on this thread: a steering packet waiting for the link's write lock is not written after it
+                stick.TurnOff(link);
+
+                // the packets on a pool thread: a link stuck in a write holds the send lock and must not hold the window
+                // the link, vehicle and stream are fixed for the whole release: a late packet never reaches another
+                var stop = new CancellationTokenSource();
+                var release = Task.Run(() => stick.ReleaseChannels(link, mav, stream, stop.Token));
+                if (!release.Wait(2000))
+                {
+                    stop.Cancel();
+                    log.Warn("The joystick did not give the channels back within 2 seconds");
+                }
+
+                return release;
+            }
+            catch (Exception ex)
+            {
+                log.Error(ex);
+                return null;
+            }
+        }
+
         private void WaitForJoystickSend()
         {
             var waited = Stopwatch.StartNew();
@@ -2877,6 +2924,7 @@ namespace MissionPlanner
 
                         if (joystick != null && joystick.enabled)
                         {
+                            var builtFor = comPort.BaseStream;
                             if (!joystick.manual_control)
                             {
                                 MAVLink.mavlink_rc_channels_override_t
@@ -3005,7 +3053,7 @@ namespace MissionPlanner
                                         }
                                         else
                                         {
-                                            comPort.sendPacket(rc, comPort.MAV.sysid, comPort.MAV.compid);
+                                            sending.SendSteering(comPort, builtFor, rc);
                                         }
 
                                         count++;
@@ -3045,7 +3093,7 @@ namespace MissionPlanner
                                         }
                                         else
                                         {
-                                            comPort.sendPacket(rc, comPort.MAV.sysid, comPort.MAV.compid);
+                                            sending.SendSteering(comPort, builtFor, rc);
                                         }
 
                                         count++;

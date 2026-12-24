@@ -478,8 +478,9 @@ namespace MissionPlanner.Joystick
         }
 
         /// <summary>
-        /// A joystick was enabled (start) or disabled (clearRCOverride, which every stop goes through, a joystick lost
-        /// among them), on the thread that did it.
+        /// A joystick was enabled (start) or disabled, by clearRCOverride (Disable, a lost joystick, closing the app) or
+        /// TurnOff (Disconnect). Raised on the thread that did it, before any release packet. On closing the app it is
+        /// raised with the send lock held, so a handler must not wait for the window's thread.
         /// </summary>
         public static event Action<JoystickBase> EnabledChanged;
 
@@ -508,27 +509,125 @@ namespace MissionPlanner.Joystick
             return getJoystickAxis(channel) != joystickaxis.None ? (ushort)65534 : (ushort)0;
         }
 
-        /// <summary>Held while a packet is written and while the release is: nothing is written after the release.</summary>
+        /// <summary>
+        /// Held while a steering packet is written and for the whole of a release: no steering packet goes during a
+        /// release, nor after it until the joystick is enabled again.
+        /// </summary>
         public readonly object SendLock = new object();
 
+        /// <summary>
+        /// Turns the joystick off at once, on the calling thread and before it takes a lock, as TurnOff does; then, once
+        /// the send lock is had, sends the release to the link, vehicle and stream read at the call. It sends nothing if
+        /// the joystick is enabled again by then, and stops at the first packet that finds it enabled again.
+        /// </summary>
         public void clearRCOverride()
         {
+            // disable it, before continuing
+            Volatile.Write(ref enabled, false);
+
+            var link = Interface;
+            var mav = link.MAV;
+            var stream = link.BaseStream;
+
+            ZeroOverrides(mav);
+            OnEnabledChanged();
+
             lock (SendLock)
             {
-                // disable it, before continuing
-                this.enabled = false;
-                ReleaseChannels();
-            }
+                // on again: the release would be that of a joystick steering again
+                if (Volatile.Read(ref enabled))
+                    return;
 
+                SendRelease(link, mav, stream, CancellationToken.None, true);
+            }
+        }
+
+        /// <summary>
+        /// Turns the joystick off and zeroes the link's channel overrides, without sending anything. Takes no lock: a
+        /// stuck release, or a packet stuck in its write, may hold one. A steering packet waiting for the link's write
+        /// lock reads enabled there (SendSteering) and is not written.
+        /// </summary>
+        public void TurnOff(MAVLinkInterface link)
+        {
+            // off first: the send thread builds its packet from the overrides, then checks enabled
+            Volatile.Write(ref enabled, false);
+            ZeroOverrides(link.MAV);
             OnEnabledChanged();
         }
 
-        private void ReleaseChannels()
+        /// <summary>
+        /// Writes a steering packet built for the stream given, unless the joystick is off or the link has another
+        /// stream by the time the link's write lock is had.
+        /// </summary>
+        public void SendSteering(MAVLinkInterface link, MissionPlanner.Comms.ICommsSerial builtFor, object packet)
         {
+            lock (link.writelock)
+            {
+                if (!Volatile.Read(ref enabled) || !ReferenceEquals(link.BaseStream, builtFor))
+                    return;
+
+                link.sendPacket(packet, link.MAV.sysid, link.MAV.compid);
+            }
+        }
+
+        private static void ZeroOverrides(MAVState mav)
+        {
+            var cs = mav.cs;
+            cs.rcoverridech1 = 0;
+            cs.rcoverridech2 = 0;
+            cs.rcoverridech3 = 0;
+            cs.rcoverridech4 = 0;
+            cs.rcoverridech5 = 0;
+            cs.rcoverridech6 = 0;
+            cs.rcoverridech7 = 0;
+            cs.rcoverridech8 = 0;
+            cs.rcoverridech9 = 0;
+            cs.rcoverridech10 = 0;
+            cs.rcoverridech11 = 0;
+            cs.rcoverridech12 = 0;
+            cs.rcoverridech13 = 0;
+            cs.rcoverridech14 = 0;
+            cs.rcoverridech15 = 0;
+            cs.rcoverridech16 = 0;
+            cs.rcoverridech17 = 0;
+            cs.rcoverridech18 = 0;
+        }
+
+        /// <summary>
+        /// As the overload below, to the vehicle and stream the link has at the call: they are read before the send lock
+        /// is waited for.
+        /// </summary>
+        public void ReleaseChannels(MAVLinkInterface link, CancellationToken stop)
+        {
+            ReleaseChannels(link, link.MAV, link.BaseStream, stop);
+        }
+
+        /// <summary>
+        /// The release's 9 packets to the link, vehicle and stream the caller read, and nothing else: the joystick's
+        /// state, the overrides and EnabledChanged are left as they are, and enabled is not checked. A stop given
+        /// before a packet goes leaves that packet and the rest unsent.
+        /// </summary>
+        public void ReleaseChannels(MAVLinkInterface link, MAVState mav, MissionPlanner.Comms.ICommsSerial stream,
+            CancellationToken stop)
+        {
+            lock (SendLock)
+            {
+                if (stop.IsCancellationRequested)
+                    return;
+
+                SendRelease(link, mav, stream, stop, false);
+            }
+        }
+
+        private void SendRelease(MAVLinkInterface link, MAVState mav, MissionPlanner.Comms.ICommsSerial stream,
+            CancellationToken stop, bool stopIfEnabled)
+        {
+            // the vehicle and the stream are the ones the caller read at its call: the app may switch its link, select
+            // another vehicle on it, or give it a new stream on a reconnect, while this runs
             MAVLink.mavlink_rc_channels_override_t rc = new MAVLink.mavlink_rc_channels_override_t();
 
-            rc.target_component = Interface.MAV.compid;
-            rc.target_system = (byte)(Interface.MAV.sysid);
+            rc.target_component = mav.compid;
+            rc.target_system = (byte)(mav.sysid);
 
             rc.chan1_raw = 0;
             rc.chan2_raw = 0;
@@ -549,25 +648,6 @@ namespace MissionPlanner.Joystick
             rc.chan17_raw = ReleaseValue(17);
             rc.chan18_raw = ReleaseValue(18);
 
-            Interface.MAV.cs.rcoverridech1 = 0;
-            Interface.MAV.cs.rcoverridech2 = 0;
-            Interface.MAV.cs.rcoverridech3 = 0;
-            Interface.MAV.cs.rcoverridech4 = 0;
-            Interface.MAV.cs.rcoverridech5 = 0;
-            Interface.MAV.cs.rcoverridech6 = 0;
-            Interface.MAV.cs.rcoverridech7 = 0;
-            Interface.MAV.cs.rcoverridech8 = 0;
-            Interface.MAV.cs.rcoverridech9 = 0;
-            Interface.MAV.cs.rcoverridech10 = 0;
-            Interface.MAV.cs.rcoverridech11 = 0;
-            Interface.MAV.cs.rcoverridech12 = 0;
-            Interface.MAV.cs.rcoverridech13 = 0;
-            Interface.MAV.cs.rcoverridech14 = 0;
-            Interface.MAV.cs.rcoverridech15 = 0;
-            Interface.MAV.cs.rcoverridech16 = 0;
-            Interface.MAV.cs.rcoverridech17 = 0;
-            Interface.MAV.cs.rcoverridech18 = 0;
-
             // ArduPilot 4.0 releases every channel with 0 and reads 65534 as a value: the last 3 packets are all 0
             var zeros = new MAVLink.mavlink_rc_channels_override_t
             {
@@ -578,15 +658,25 @@ namespace MissionPlanner.Joystick
             // a packet that fails to write doesn't stop the others; the failure is logged once
             for (int packet = 0; packet < 9; packet++)
             {
-                try
+                // checked under the link's write lock, which sendPacket takes again: a packet that waited for that
+                // lock is not written after a stop, nor, in clearRCOverride's release, once the joystick is enabled
+                // again, and none goes into a stream the link was given since
+                lock (link.writelock)
                 {
-                    Interface.sendPacket(packet < 6 ? rc : zeros, Interface.MAV.sysid, Interface.MAV.compid);
-                }
-                catch (Exception ex)
-                {
-                    if (!failed)
-                        log.Error(ex);
-                    failed = true;
+                    if (stop.IsCancellationRequested || (stopIfEnabled && Volatile.Read(ref enabled)) ||
+                        !ReferenceEquals(link.BaseStream, stream))
+                        break;
+
+                    try
+                    {
+                        link.sendPacket(packet < 6 ? rc : zeros, mav.sysid, mav.compid);
+                    }
+                    catch (Exception ex)
+                    {
+                        if (!failed)
+                            log.Error(ex);
+                        failed = true;
+                    }
                 }
 
                 if (packet < 5)

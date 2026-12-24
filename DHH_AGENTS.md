@@ -90,7 +90,35 @@ Each has a test in `MissionPlannerTests/` (the files below); after a merge, chec
   `FormClosedOrderTests.cs`, `ExitGuardTests.cs`, `ProgramFinishTests.cs`, `ArduPilot/JoystickStopTests.cs`)
   With the joystick on, `OnClosing` waits for the sender thread (`WaitForJoystickSend`, 2 s at most) before the pages are
   disposed: if the joystick is still enabled it ends with `clearRCOverride()`, so the RC gets every channel back (the
-  sender and `clearRCOverride()` share `JoystickBase.SendLock`, so no steering packet follows a release).
+  sender and `clearRCOverride()` share `JoystickBase.SendLock`, so no steering packet follows a release until the
+  joystick is enabled again).
+  Disconnect (`doDisconnect`) calls `MainV2.ReleaseJoystickFor(comPort)` before `comPort.Close()`: with the joystick on and
+  the link the one it sends to, open, it reads the link's vehicle and stream, then turns the joystick off at once, both
+  on the calling thread (`JoystickBase.TurnOff(link)`: `enabled` false, the link's overrides at 0, `EnabledChanged`; no
+  lock, nothing sent). The release's 9 packets then go on a pool thread (`ReleaseChannels(link, mav, stream, stop)`,
+  which sends and changes nothing else), waited on for 2 s at most, then stopped with a warning; `ReleaseJoystickFor`
+  returns that `Task` (`null` when there is nothing to release, or on an error), so a caller can tell when a release
+  left running has ended. They go to that link, vehicle and stream only: a link the app switches `comPort` to, a vehicle
+  it selects or a stream it gives the link meanwhile gets none of them. `clearRCOverride()` (Disable, a lost joystick)
+  changes the state the same way at the call, on the calling thread and with no lock, before it waits for
+  `JoystickBase.SendLock`; closing the app calls it already holding `SendLock`, so it waits for a release in progress
+  first and raises `EnabledChanged` under that lock. It then sends the release to the link, vehicle and stream it read
+  at the call, nothing if the joystick is enabled again by the time it has the lock, and no more once a packet finds it
+  enabled again. Every steering and release packet of the joystick is checked under `MAVLinkInterface.writelock` just
+  before it is written, with the link's stream it was built for: a steering packet (`SendSteering`, both branches of
+  `joysticksend`) needs `enabled`, a release packet of Disconnect no stop, one of `clearRCOverride()` a joystick not
+  enabled again. So a steering packet that was waiting for that lock is not written after `TurnOff`, a release packet
+  not after the stop, nor one of `clearRCOverride()` once the joystick is enabled again, and none goes into a stream the
+  link is given later (a reconnect reuses the same `MAVLinkInterface`). The joystick stays off after a reconnect until
+  Enable. Limits: a write already in the old stream's `Write` cannot be called back; the `BaseStream` setter takes no
+  lock, so a short gap is left between the check and the write; a link stuck for more than 2 s does not get the release
+  of Disconnect, and the vehicle's override ends by `RC_OVERRIDE_TIME`, unless that is -1 (never), when the last sticks
+  stay held; the release of `clearRCOverride()` has no time limit (Disable, on the window's thread, waits until a stuck
+  link comes free). For a merge from upstream: take `SendLock` before `writelock`, never the other way round, and no
+  lock in `TurnOff`; keep `SendSteering` in the two sends of `joysticksend`; every steering and release packet of the
+  joystick raises `OnPacketSent` under the link's write lock, so a handler added there that waits for the window's
+  thread (a synchronous `Invoke`) would hold the sender and the release; the two handlers there are, `MAVLinkFieldGraph`
+  and `MAVLinkInspectorControl`, only store the packet.
   (`ArduPilot/JoystickReleaseTests.cs`)
 - **The Updater changes every file or none**: upstream's `UpdateFiles` in `Updater/Program.cs` is `UpdateSwap` here
   (`Utilities/UpdateSwap.cs`, also linked into `Updater/Updater.csproj`); a conflict there is resolved by taking the fix
