@@ -84,17 +84,17 @@ Tornado and Proton aircraft are the default rendered icons for plane and copter 
 # HUD Overhaul
 
 ## HUD Style
-The HUD's right-click **HUD Style** is **Titan**, the default, or **Legacy**, Mission Planner's HUD with the changes below. The choice is remembered.
+The HUD's right-click **HUD Style** is **Titan**, the default, or **Legacy**, Mission Planner's HUD with the changes below. The choice is remembered. The right-click **HUD Items** shows or hides each part of either style (GPS in Legacy only), also remembered.
 
-**Titan** is a fighter-style HUD after Titan Ground Control's, in the B612 cockpit font and the legacy HUD's colors: the theme's sky, ground and symbols (Alt Ground Color too), text and lines outlined in dark, a red nose and bank pointer, the autopilot's targets in the theme's target color, green for home and what is well, blue for trends, and orange and red for cautions and warnings. The ground has a grid that slides by as the vehicle flies.
+**Titan** is a fighter-style HUD after Titan Ground Control's, in the legacy HUD's font and colors: the theme's sky, ground and symbols (Alt Ground Color too), text and lines outlined in dark, a red nose and bank pointer, the autopilot's targets in the theme's target color, green for home and what is well, blue for trends, and orange and red for cautions and warnings. The ground has a grid that slides by as the vehicle flies. Its right-click **Font Size** is **Large** (the legacy HUD's text size), **Medium**, the default, or **Small**, with the mode, the arming state, EKF and VIB in bold.
 
 - **Heading tape** along the top, with the ground track, home, the target heading, the turn trend and the cross-track error under it
 - **Speed and altitude tapes** with rolling digits, where each value is heading over the next six seconds, the autopilot's targets, and hatching below home
 - **Flight path marker** off the steady nose by the angle of attack and sideslip, as on the legacy HUD, with its AOA/SSA option
 - **Corners:** the link as its signal bars and quality, and EKF and VIB in green, orange or red as on the legacy HUD (the GPS is on the main bar; EKF and VIB clickable), the batteries with a gauge (per-cell voltage with Battery Cell Voltage), where the autopilot is going and its ETA in the bottom-left corner until it is about there (within the waypoint radius, or for a plane the loiter radius it circles at), home and wind with arrows, whether it is ready to arm and the safety switch, and the mode
-- **User Items** in one block at the left, names and values in two columns (each value under its name where the HUD is narrow), with a count of any that don't fit
+- **User Items** as text alone at the left, each value in bold under its name, as small as it takes for all of them to fit
 - **Callouts** over the middle: LINK LOST and FAILSAFE
-- **Messages** over the flight mode in their severity's color, as wide as they need up to the HUD's width, shrunk only past that
+- **Messages** over the flight mode in their severity's color, as wide as they need up to the HUD's width, shrunk only past that, and raised over the rows in the corners where they would cover them
 
 A smaller HUD shows less, so its text stays readable. Recording the HUD, its web stream, the 3D map's HUD overlay and plugins' drawings all follow the chosen style.
 
@@ -279,7 +279,7 @@ Config, Planner is cards: the settings profile with **Save** and **Reset** at th
 The parameters in groups with plain names, each with what it does, its range and its units, and a search through all of it. They open at once, each change is written as you make it, and Undo puts back what it was.
 
 ## Onboard OSD
-The settings are a table with plain names and what each does, and each screen is shown at its own resolution under a line of its settings (Use this screen, the channel range, the resolution, and the font for MSP DisplayPort and the ESC for the ESC items where those apply), beside a search and a list of its items with what each shows, each turned on with a tick and placed by dragging it, with the arrow keys once the preview is clicked, or by its column and row ("23, 8") in the list. The bar between a screen and its tables moves, the screen as large as its side has room for, and stays where it was left on every screen. Screens 5 and 6 name the parameters they change in flight. Each change is written as it is made, with **Write changes live** on; off, they wait for **Write**.
+The settings are a table with plain names and what each does, and each screen is shown at its own resolution, over a sky and ground, under a line of its settings (Use this screen, the channel range, the resolution, and the font for MSP DisplayPort and the ESC for the ESC items where those apply), beside a search and a list of its items with what each shows, each turned on with a tick and placed by dragging it, with the arrow keys once the preview is clicked, or by its column and row ("23, 8") in the list. The bar between a screen and its tables moves, the screen as large as its side has room for, and stays where it was left on every screen. Screens 5 and 6 name the parameters they change in flight. Each change is written as it is made, with **Write changes live** on; off, they wait for **Write**.
 
 ## MAVFtp
 The open folder is a path, and its files a table that sorts by name, type, size or date, with buttons for Download, Upload, New Folder, Rename, Delete and Mount as Drive, keys for the same (F2, Del, F5, Enter, Backspace), and a line on what is happening and how far it is.
@@ -480,7 +480,7 @@ Built for air-gapped use. Opened from the **Offline Maps** button next to Find L
 - The main window opens sooner and appears whole, in place of the splash once it is built and painted rather than building in view: the startup's code is compiled ahead on other cores from the last launch's profile (multicore JIT), plugins load once the window is up, GDAL and the theme reader are set up in the background, the FLY screen's saved splits are in place before the window appears, and upstream's example plugins (compiled at every launch) aren't shipped
 - `SuspendLayout`/`ResumeLayout` and async loading on heavy tabs (Tuning, Params, Dashboard) to eliminate UI stalls
 - Faster, smoother docking/undocking of flight modes panel
-- The DATA map only keeps the no-fly zones near the view, so zooming and panning stay fast with the worldwide zone files loaded
+- The DATA map only keeps the no-fly zones near the view, so zooming, panning and rotating stay fast with the worldwide zone files loaded; the map can rotate to follow the vehicle with them shown, which upstream doesn't allow
 - Increased debouncing on 2D→3D map sync
 - Robust video start/stop handling: stopped GStreamer and MJPEG video stays stopped, even when stopped while still connecting, and an unreachable MJPEG stream is retried once a second
 - Resilient QuickView state under churn
@@ -527,6 +527,14 @@ Behavior that differs from upstream because the fork fixed it:
 - Mission transfers with ArduPilot always use the `_INT` messages (`MISSION_REQUEST_INT`, `MISSION_ITEM_INT`), so connecting to an armed vehicle doesn't draw its "got MISSION_REQUEST; use MISSION_REQUEST_INT!" warning
 - Distance traveled is counted as the aircraft's OSD counts it: the ground speed over time while armed, every 100 ms, ignoring speeds under 0.18 m/s
 - The EKF status window keeps working on long sessions instead of failing with a GDI+ error ([#31](https://github.com/Titan-Dynamics/TitanPlanner/issues/31))
+- Map markers made while the map is drawing don't fail with GDI+'s `Object is currently in use elsewhere`
+- A WebSocket connection to an address that isn't one fails as any connection does, and one that drops while its host is down doesn't end the app
+- A plugin built for an older Mission Planner that fails on a key press is logged and dropped, where upstream shows an error on every key
+- The app starts without the log thumbnail handler's DLL, and where Windows won't let it make its simulator folder (Controlled Folder Access)
+- Copter tuning shows no error for a value clicked while the firmware's version isn't known (a log playing back), and versions with a letter (4.5.7a) are read
+- The Parameters page's Non-default filter takes parameters without a default, and the table doesn't go blank when the row it was on is hidden by the search
+- Unplugging one vehicle's USB link closes that link only, not the vehicle chosen
+- The DATA map's camera footprint, and the gimbal video's point under the mouse and click to aim, wait until the camera reports where it looks (`CAMERA_FOV_STATUS`), where upstream puts them at latitude 0, longitude 0; a click on the video's center lines turns the gimbal too
 - SSH (terminal, SCP/SFTP log download, Solo tools) uses SSH.NET 2026, with current key exchanges and ciphers and the `ScpClient` security fixes (upstream PR [#3729](https://github.com/ArduPilot/MissionPlanner/pull/3729))
 - **TFRs** in the 2D Map Settings shows the US temporary flight restrictions on the DATA map, from the FAA: red while in effect (daily hours too), orange while scheduled. They refresh every 15 minutes, stay for a day without internet, and the settings say how old they are (upstream PR [#3957](https://github.com/ArduPilot/MissionPlanner/pull/3957), with the FAA in place of its feed)
 - The Log Index lists each log once however often its folder is scanned, a damaged log as one that can't be read, and distances in meters whatever the planner's unit (upstream PR [#3945](https://github.com/ArduPilot/MissionPlanner/pull/3945), with fixes)
@@ -604,7 +612,7 @@ Settings, logs, map tiles, offline maps, elevation data and caches live in `Prog
 
 # Upstream Base
 
-DHHPlanner is based on TitanPlanner `development`, which merges ArduPilot/MissionPlanner `master` regularly, and includes TitanPlanner `development` as of 2026-12-19 (commit `b9479a565`, a development snapshot, not an official TitanPlanner release). TitanPlanner tracks `upstream/master` and currently includes upstream as of 2026-12-14. Where the two conflict, the fork keeps its own UI (HUD layout, Actions tab, Motor Setup, Battery Monitor, Radio Calibration, themed tabs) and takes upstream's fixes. Upstream capabilities in this build that users may notice:
+DHHPlanner is based on TitanPlanner `development`, which merges ArduPilot/MissionPlanner `master` regularly, and includes TitanPlanner `development` as of 2026-12-24 (commit `74f6cdb75`, a development snapshot, not an official TitanPlanner release). TitanPlanner tracks `upstream/master` and currently includes upstream as of 2026-12-14. Where the two conflict, the fork keeps its own UI (HUD layout, Actions tab, Motor Setup, Battery Monitor, Radio Calibration, themed tabs) and takes upstream's fixes. Upstream capabilities in this build that users may notice:
 
 - 32-bit MAVLink system IDs everywhere (GCS id, vehicle lists, map markers)
 - Plugins can add actions to the Actions tab dropdown and draw on the HUD (`OnCustomPaint`)

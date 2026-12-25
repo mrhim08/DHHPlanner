@@ -287,8 +287,9 @@ vstest.console.exe bin\Release\net461\MissionPlannerTests.dll
   `titan/development`: lines added plus removed, line endings ignored, at most 8. Checks 1 to 3 need only the `titan`
   remote; 4, 4b and 5 pass once `UPSTREAM` is pinned.
 - Full test baseline: 7 tests fail before any change (`getFilefromNetTest`, `DetectBoardTestMany`, `DetectBoardTest3`,
-  `DetectBoardTest4`, `DetectBoardTest5`, `DetectBoardTest6`, `DetectBoardTest8`), `MakeRequestTest` fails now and then,
-  and 13 are skipped. Any other failure is new.
+  `DetectBoardTest4`, `DetectBoardTest5`, `DetectBoardTest6`, `DetectBoardTest8`) and 13 are skipped. When the external
+  weather server does not answer, `MakeRequestTest` is inconclusive (one more not run), not failed.
+  Any other failure is new.
 - Measure the net log (see "Log viewer") before a release.
 - Then `git add` the changed files, commit, and `git push origin development` (ask the owner first).
 

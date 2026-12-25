@@ -813,8 +813,8 @@ namespace MissionPlanner.GCSViews
             AddMapTabs();
             AddAspectRatioItems();
             AddHudStyleItems();
-            // the satellites the Titan HUD shows with the GPS fix
-            hud1.DataBindings.Add(new System.Windows.Forms.Binding("satcount", bindingSourceHud, "satcount", true));
+            AddHudTextSizeItems();
+            AddHudItemsMenu();
 
             // the map's side and the HUD's go to the screen's edges and the bars between them, with no outline round them or
             // their cells and no gap inside those
@@ -1024,6 +1024,13 @@ namespace MissionPlanner.GCSViews
             hud1.Freeform = Settings.Instance.GetBoolean("HUD_Freeform", false);
             hud1.displayicons = Settings.Instance.GetBoolean("HUD_showicons", false);
             hud1.Style = Settings.Instance["HUD_Style"] == nameof(HudStyle.Legacy) ? HudStyle.Legacy : HudStyle.Titan;
+            // Medium unless another was picked
+            HudTextSize textSize;
+            hud1.TitanTextSize = Enum.TryParse(Settings.Instance["HUD_TitanTextSize"], out textSize) &&
+                                 Enum.IsDefined(typeof(HudTextSize), textSize)
+                ? textSize
+                : HudTextSize.Medium;
+            ShowHudItems();
 
             // Note: ThemedTabStrip wraps the tabs that don't fit onto more rows (FlatTabs), no need for Multiline
 
@@ -4966,29 +4973,16 @@ namespace MissionPlanner.GCSViews
                     // BATT_CRT_VOLT
                     // BATT_CRT_MAH
 
-                    double warnvolt = 0;
-                    double warnpercent = 0;
-                    double critvolt = 0;
-                    double critpercent = 0;
-
-
-                    if (MainV2.comPort.MAV.param.ContainsKey("BATT_LOW_VOLT")) warnvolt = MainV2.comPort.MAV.param["BATT_LOW_VOLT"].Value;
-                    if (MainV2.comPort.MAV.param.ContainsKey("BATT_LOW_MAH") && MainV2.comPort.MAV.param.ContainsKey("BATT_CAPACITY"))
-                    {
-                        if (MainV2.comPort.MAV.param["BATT_LOW_MAH"].Value > 0)
-                        {
-                            warnpercent = MainV2.comPort.MAV.param["BATT_LOW_MAH"].Value / MainV2.comPort.MAV.param["BATT_CAPACITY"].Value * 100 ;
-                        }
-                    }
-
-                    if (MainV2.comPort.MAV.param.ContainsKey("BATT_CRT_VOLT")) critvolt = MainV2.comPort.MAV.param["BATT_CRT_VOLT"].Value;
-                    if (MainV2.comPort.MAV.param.ContainsKey("BATT_CRT_MAH") && MainV2.comPort.MAV.param.ContainsKey("BATT_CAPACITY"))
-                    {
-                        if (MainV2.comPort.MAV.param["BATT_CRT_MAH"].Value > 0)
-                        {
-                            critpercent = MainV2.comPort.MAV.param["BATT_CRT_MAH"].Value / MainV2.comPort.MAV.param["BATT_CAPACITY"].Value * 100 ;
-                        }
-                    }
+                    // each read once: a parameter refresh empties the list and fills it again on another thread, so
+                    // one there a moment ago can be missing the next
+                    var param = MainV2.comPort.MAV.param;
+                    double warnvolt = param["BATT_LOW_VOLT"]?.Value ?? 0;
+                    double critvolt = param["BATT_CRT_VOLT"]?.Value ?? 0;
+                    double capacity = param["BATT_CAPACITY"]?.Value ?? 0;
+                    double lowmah = param["BATT_LOW_MAH"]?.Value ?? 0;
+                    double critmah = param["BATT_CRT_MAH"]?.Value ?? 0;
+                    double warnpercent = lowmah > 0 && capacity > 0 ? lowmah / capacity * 100 : 0;
+                    double critpercent = critmah > 0 && capacity > 0 ? critmah / capacity * 100 : 0;
 
                     if (warnvolt == 0)
                     {
@@ -5043,7 +5037,9 @@ namespace MissionPlanner.GCSViews
                     // update 3D map: every vehicle with a position, on a link or in a log playing, as the 2D map
                     // (disconnected, it follows the 2D map's centre). Not while it is hidden: the terrain lookup would
                     // load back an SRTM cell the hide just freed.
-                    if (Map3D.instance != null && Map3D.instance.IsActive)
+                    // the map as it is now: closing the app or the map's tab disposes it on the UI thread
+                    var map3D = Map3D.instance;
+                    if (map3D != null && map3D.IsActive)
                     {
                         var selectedPort = MainV2.comPort;
                         var selected = selectedPort.MAV;
@@ -5058,9 +5054,9 @@ namespace MissionPlanner.GCSViews
                         }
 
                         if (HasVehicleData(selectedPort) && Add3DMapVehicle(vehicles, selected))
-                            Map3D.instance.WPs = selected.wps.Values.Select(a => (Locationwp) a).ToList();
+                            map3D.WPs = selected.wps.Values.Select(a => (Locationwp) a).ToList();
 
-                        Map3D.instance.SetVehicles(vehicles);
+                        map3D.SetVehicles(vehicles);
                     }
 
                     // update vario info
@@ -5697,36 +5693,8 @@ namespace MissionPlanner.GCSViews
                         prop.altasl = MainV2.comPort.MAV.cs.altasl / CurrentState.multiplieralt;
                         prop.center = gMapControl1.Position;
 
-                        // Update camera bounds
-                        cameraBounds.Polygons.Clear();
-                        if (MainV2.comPort?.MAV?.Camera != null)
-                        {
-                            var cam = MainV2.comPort.MAV.Camera;
-                            var p1 = cam?.CalculateImagePointLocation(-1, -1);
-                            var p2 = cam?.CalculateImagePointLocation(-1, 1);
-                            var p3 = cam?.CalculateImagePointLocation(1, 1);
-                            var p4 = cam?.CalculateImagePointLocation(1, -1);
-
-                            if(p1 != null && p2 != null && p3 != null && p4 != null)
-                            {
-                                cameraBounds.Polygons.Add(
-                                    new GMap.NET.WindowsForms.GMapPolygon(
-                                        new List<GMap.NET.PointLatLng>
-                                        {
-                                            new GMap.NET.PointLatLng(p1.Lat, p1.Lng),
-                                            new GMap.NET.PointLatLng(p2.Lat, p2.Lng),
-                                            new GMap.NET.PointLatLng(p3.Lat, p3.Lng),
-                                            new GMap.NET.PointLatLng(p4.Lat, p4.Lng)
-                                        },
-                                        "CameraBounds"
-                                    )
-                                    {
-                                        Fill = Brushes.Transparent,
-                                        Stroke = new Pen(Color.DarkBlue, 3)
-                                    }
-                                );
-                            }
-                        }
+                        // the ground the camera sees
+                        ShowCameraBounds(CameraFootprint());
 
                         gMapControl1.HoldInvalidation = false;
 
@@ -6481,6 +6449,113 @@ namespace MissionPlanner.GCSViews
             Settings.Instance["HUD_Style"] = style.ToString();
         }
 
+        /// <summary>The HUD's right-click Font Size, under HUD Style while the Titan style is chosen, which it sizes.</summary>
+        private void AddHudTextSizeItems()
+        {
+            var choices = new[]
+            {
+                (Text: "Large", Size: HudTextSize.Large),
+                (Text: "Medium", Size: HudTextSize.Medium),
+                (Text: "Small", Size: HudTextSize.Small)
+            };
+
+            var sizeItem = new ToolStripMenuItem("Font Size");
+            foreach (var choice in choices)
+            {
+                var item = new ToolStripMenuItem(choice.Text);
+                item.Click += (s, e) =>
+                {
+                    hud1.TitanTextSize = choice.Size;
+                    Settings.Instance["HUD_TitanTextSize"] = choice.Size.ToString();
+                };
+                sizeItem.DropDownItems.Add(item);
+            }
+
+            sizeItem.DropDownOpening += (s, e) =>
+            {
+                for (int i = 0; i < choices.Length; i++)
+                    ((ToolStripMenuItem) sizeItem.DropDownItems[i]).Checked = hud1.TitanTextSize == choices[i].Size;
+            };
+
+            contextMenuStripHud.Opening += (s, e) => sizeItem.Visible = hud1.Style == HudStyle.Titan;
+            // under HUD Style, the first
+            contextMenuStripHud.Items.Insert(1, sizeItem);
+        }
+
+        /// <summary>
+        /// What the HUD's right-click HUD Items shows and hides: the HUD's switch, the name the HudItems setting keeps it
+        /// by while hidden, and its name in the menu. The setting and its names are those of upstream's HUD Items plugin
+        /// (example9-hudonoff.cs, not shipped), so what was hidden with it stays hidden.
+        /// </summary>
+        private static readonly (string Property, string Saved, string Text)[] HudItemSwitches =
+        {
+            (nameof(HUD.displayheading), "Heading", "Heading"),
+            (nameof(HUD.displayspeed), "Speed", "Speed"),
+            (nameof(HUD.displaywp), "WP Distance", "WP Distance"),
+            (nameof(HUD.displaywind), "Wind", "Wind"),
+            (nameof(HUD.displayalt), "Alt", "Altitude"),
+            (nameof(HUD.displayconninfo), "Connection", "Connection"),
+            (nameof(HUD.displayxtrack), "X-Track", "X-Track"),
+            (nameof(HUD.displayrollpitch), "Roll/Pitch", "Roll/Pitch"),
+            (nameof(HUD.displaygps), "GPS", "GPS"),
+            (nameof(HUD.batteryon), "Battery", "Battery"),
+            (nameof(HUD.batteryon2), "Battery2", "Battery 2"),
+            (nameof(HUD.displayekf), "EKF", "EKF"),
+            (nameof(HUD.displayvibe), "Vibe", "Vibration"),
+            (nameof(HUD.displayprearm), "Prearm Status", "Prearm Status"),
+            (nameof(HUD.displayAOASSA), "AOA", "AOA")
+        };
+
+        private const string HudItemsSetting = "HudItems";
+
+        /// <summary>Hides what is unticked in the HUD's HUD Items and shows the rest.</summary>
+        private void ShowHudItems()
+        {
+            var hidden = new HashSet<string>(Settings.Instance.GetList(HudItemsSetting));
+            foreach (var item in HudItemSwitches)
+                typeof(HUD).GetProperty(item.Property).SetValue(hud1, !hidden.Contains(item.Saved));
+        }
+
+        /// <summary>
+        /// The HUD's right-click HUD Items, over User Items: what the HUD draws, each ticked while shown. GPS is there with
+        /// the Legacy style only, as the Titan HUD has none (the main bar has the GPS).
+        /// </summary>
+        private void AddHudItemsMenu()
+        {
+            var menu = new ToolStripMenuItem("HUD Items");
+            var properties = new PropertyInfo[HudItemSwitches.Length];
+            for (int i = 0; i < HudItemSwitches.Length; i++)
+            {
+                var property = properties[i] = typeof(HUD).GetProperty(HudItemSwitches[i].Property);
+                var saved = HudItemSwitches[i].Saved;
+                var item = new ToolStripMenuItem(HudItemSwitches[i].Text);
+                item.Click += (s, e) =>
+                {
+                    var show = !(bool) property.GetValue(hud1);
+                    property.SetValue(hud1, show);
+                    if (show)
+                        Settings.Instance.RemoveList(HudItemsSetting, saved);
+                    else
+                        Settings.Instance.AppendList(HudItemsSetting, saved);
+                    hud1.Invalidate();
+                };
+                menu.DropDownItems.Add(item);
+            }
+
+            menu.DropDownOpening += (s, e) =>
+            {
+                for (int i = 0; i < properties.Length; i++)
+                {
+                    var item = (ToolStripMenuItem) menu.DropDownItems[i];
+                    item.Checked = (bool) properties[i].GetValue(hud1);
+                    if (properties[i].Name == nameof(HUD.displaygps))
+                        item.Visible = hud1.Style == HudStyle.Legacy;
+                }
+            };
+
+            contextMenuStripHud.Items.Insert(contextMenuStripHud.Items.IndexOf(userItemsToolStripMenuItem), menu);
+        }
+
         private void SetHudAspect(bool sixteenXNine, bool freeform)
         {
             hud1.Freeform = freeform;
@@ -7222,6 +7297,56 @@ namespace MissionPlanner.GCSViews
                 log.Error(ex);
                 Tracking.AddException(ex);
             }
+        }
+
+        /// <summary>
+        /// Where the corners of the selected vehicle's camera image are on the ground (the image's place from its
+        /// CAMERA_FOV_STATUS), or null where that isn't known.
+        /// </summary>
+        private static List<PointLatLng> CameraFootprint()
+        {
+            var camera = MainV2.comPort?.MAV?.Camera;
+            if (camera == null)
+                return null;
+
+            var footprint = new List<PointLatLng>(4);
+            foreach (var corner in new[] {(-1, -1), (-1, 1), (1, 1), (1, -1)})
+            {
+                var point = camera.CalculateImagePointLocation(corner.Item1, corner.Item2);
+                if (point == null)
+                    return null;
+                footprint.Add(new PointLatLng(point.Lat, point.Lng));
+            }
+
+            return footprint;
+        }
+
+        // the camera footprint drawn, which the main loop compares the next with
+        private List<PointLatLng> _cameraFootprint;
+
+        /// <summary>
+        /// Draws the camera's footprint where it has moved, or takes it off where it is gone. Called from the main loop,
+        /// it changes the overlay on the UI thread, which reads the overlays whenever the map moves.
+        /// </summary>
+        private void ShowCameraBounds(List<PointLatLng> footprint)
+        {
+            if (footprint == null ? _cameraFootprint == null
+                    : _cameraFootprint != null && footprint.SequenceEqual(_cameraFootprint))
+                return;
+
+            _cameraFootprint = footprint;
+            this.BeginInvokeIfRequired(() =>
+            {
+                cameraBounds.Polygons.Clear();
+                if (footprint != null)
+                {
+                    cameraBounds.Polygons.Add(new GMapPolygon(footprint, "CameraBounds")
+                    {
+                        Fill = Brushes.Transparent,
+                        Stroke = new Pen(Color.DarkBlue, 3)
+                    });
+                }
+            });
         }
 
         // to prevent cross thread calls while in a draw and exception

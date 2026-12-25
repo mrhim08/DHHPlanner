@@ -133,7 +133,9 @@ The solution has ~93 projects; treat `ExtLibs/` as the bulk of the real function
 - **Keyboard shortcuts** are methods marked `[KeyboardShortcut(keys, description)]` (`Utilities/KeyboardShortcuts.cs`),
   run by the class's `ProcessCmdKey` through `KeyboardShortcuts.Handle` and listed by the Planner settings page
   under the class's `[KeyboardShortcutScope]`. Add a shortcut that way, not as a `keyData ==` check, or it won't
-  be listed; `KeyboardShortcuts.Label` puts a shortcut's keys in a label or tooltip.
+  be listed; `KeyboardShortcuts.Label` puts a shortcut's keys in a label or tooltip. Plugins' `ProcessCmdKeyCallback`
+  handlers each get the key after the shortcuts (`MainV2.PluginsTakeKey`): one that throws is logged, and one built
+  against an older planner, which can't run, is dropped.
 - **`.editorconfig`** intentionally downgrades many `CAxxxx` analyzer rules to suggestion/silent —
   don't treat those as actionable warnings.
 - **`Resources/`** holds icons/images; themes are `*.mpsystheme` files driven by `ThemeManager.cs`.
@@ -267,7 +269,9 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
   `Position` on the centre), measure with `myGMAP.FromLatLngToMapLocal`, and zoom through `myGMAP`, which
   moves the pivot back to the centre first. A rotated map turns its tiles about that point but its overlays
   about the view centre, so there `Pan` moves `Position` itself (re-centring and re-projecting each step). The DATA update loop changes overlays on its own thread and GMap's
-  collections don't lock, so UI-thread code that walks overlays has to survive a collection changing under it.
+  collections don't lock, so UI-thread code that walks overlays has to survive a collection changing under it. New
+  overlay changes from that loop go to the UI thread instead (`BeginInvokeIfRequired`), as the guided target's
+  (`FlightPlanner.UpdateGuidedMarker`) and the camera footprint's (`ShowCameraBounds`) do.
 - **PLAN waypoint table.** `GCSViews/FlightPlanner.Table.cs` puts the designer's map and waypoint panels in a
   `SplitContainer` with the FLY screen's `SplitterBar` (its `splitter1` and `splitter2` stay hidden; `FP_docking` is which
   side, named for the old right-hand panel's) and gives the `Commands` grid to `Controls/WaypointTable`, which paints it as
@@ -318,7 +322,8 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
   `CellSurface` draws it, gives it the mouse and keys, and makes a text box only for the one being typed in, so a page of
   hundreds opens at once. `Cell.Of(control)` takes a page's own control off the page and shows it as a cell: the control goes
   on holding the value with its events, so upstream's code for it merges and works as it is, and what it does to its
-  Enabled, Visible, Text or colors shows. Take it right after `InitializeComponent`: a combo box off a page has no items of
+  Enabled, Visible, Text or colors shows. Off the page, `Controls.Find` doesn't find it: give its window a property for
+  it (`ParamCompare.ContinueText`). Take it right after `InitializeComponent`: a combo box off a page has no items of
   its data source until then. Data bindings don't run on one (it has no window): show a live value with a function
   (`Cell.Value`, `Cell.Bar`) and call `RefreshLive` from the page's timer. `Cell.Param` is a cell for a parameter by its name.
   No explanations: a setting is its name, value and units, with its parameter's documentation as a tooltip where it has
@@ -519,12 +524,21 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
   lines. The flight path marker is the legacy HUD's: off the nose by the autopilot's angle of attack and sideslip
   (`_AOA`, `_SSA`), not turned with the horizon, shown with `displayAOASSA`. The painter
   draws with SkiaSharp into a premultiplied BGRA picture of its own, which is uploaded as one texture (OpenGL) or drawn
-  with GDI+, and its text is from a cache of characters with their outlines (the embedded B612 Mono font). Skia's CPU
+  with GDI+, and its text is from a cache of characters with their outlines, in the legacy HUD's font (`HUDT.Font`)
+  or its bold (`Text(..., bold)`, measured with the same flag: the mode, the arming state, EKF and VIB, the User Items'
+  values). Its size is the right-click Font Size (`HUD.TitanTextSize`, kept as `HUD_TitanTextSize`, Medium by
+  default): at Large the small size is the legacy HUD's text, a 28th of its height (`Layout`). The corners are drawn
+  first, and what would cover them gives way: the heading tape is shorter, a tape's caption or the line under it isn't
+  drawn, and a message rises over them (`Near`, `Lift`). Their rows count at their widest values (100%, 00.0A), so
+  nothing moves as the values change, and the bank scale leaves room for the flight mode and a message over it. The
+  User Items are text alone, at whatever size fits them all in their column, down to 7 px. Skia's CPU
   raster fills a gradient about ten times slower than a solid color, and draws a hairline with a shader ten times
   slower than one without, so the sky and ground are bands of solid color and the ground grid's fade is steps of one.
   It uses only SkiaSharp calls in both 2.80, which the shared libraries build against for the mobile apps, and 3.x,
-  which the desktop app runs. FlightData keeps the choice as `HUD_Style` (Titan unless it says Legacy) and binds
-  `satcount`, which only Titan shows.
+  which the desktop app runs. FlightData keeps the choice as `HUD_Style` (Titan unless it says Legacy). Its right-click
+  HUD Items (`FlightData.HudItemSwitches`) are the HUD's `display...` and `batteryon` switches, which both styles follow
+  (Titan has no GPS); the hidden ones are kept in `HudItems` by the names upstream's HUD Items plugin kept them by
+  (`example9-hudonoff.cs`, not shipped).
 - **Joystick.** `JoystickBase.mainloop` reads the joystick at `JoystickBase.RateHz` (25 to 100 Hz, the Send Rate on the
   joystick page) and signals each reading; `MainV2.joysticksend` waits on `WaitForReading` and sends it straight away
   (RC_CHANNELS_OVERRIDE, or MANUAL_CONTROL). `JoystickBase.FineTimer` holds Windows' timer at 1 ms while the joystick or
@@ -628,7 +642,8 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
   `Controls/Osd` builds the Onboard OSD page on the models, `LayoutControl` and `Visualizer` of
   `ExtLibs/OSDConfigurator`; that project's `OSDUserControl`, `ScreenControl`, item and option controls aren't used
   here, so upstream's changes to them belong in `Controls/Osd`. A screen (`OsdScreenView`) is a split of its preview,
-  drawn in characters as large as its side has room for, at the grid its `TXT_RES` gives, under a line of the screen's
+  drawn in characters as large as its side has room for, at the grid its `TXT_RES` gives, over a sky and ground
+  (`Visualizer.DrawSky`; of the font only black and white are drawn), under a line of the screen's
   settings (`CellRow`s in a `ToolBarRow`: known ones in few words, any others by their names), and a search over its items,
   whose width is kept as `OSD_TablesWidth` and whose place is typed in their table (`OsdTable.CanBeCurrent`); an item with
   settings besides those (screens 5 and 6) has them in a table under the list.

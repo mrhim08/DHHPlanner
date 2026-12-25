@@ -22,6 +22,15 @@ namespace MissionPlanner.Controls
         Titan
     }
 
+    /// <summary>How large the Titan HUD's text is.</summary>
+    public enum HudTextSize
+    {
+        /// <summary>As large as the legacy HUD's.</summary>
+        Large,
+        Medium,
+        Small
+    }
+
     /// <summary>
     /// The Titan HUD: the values the HUD is given, put in a <see cref="HudFrame"/> and painted by a
     /// <see cref="HudPainter"/> with Skia into a picture of its own, which is then drawn over the video, if any, as the
@@ -35,7 +44,7 @@ namespace MissionPlanner.Controls
         private static readonly Stopwatch TitanClock = Stopwatch.StartNew();
 
         private HudStyle _style = HudStyle.Legacy;
-        private float _satcount;
+        private HudTextSize _titanTextSize = HudTextSize.Medium;
 
         private HudPainter _titanPainter;
         private readonly HudFrame _titanFrame = new HudFrame();
@@ -78,16 +87,16 @@ namespace MissionPlanner.Controls
             }
         }
 
-        /// <summary>The first GPS's satellites, shown by the Titan HUD.</summary>
-        [System.ComponentModel.Browsable(true), System.ComponentModel.Category("Values"), DefaultValue(0f)]
-        public float satcount
+        /// <summary>How large the Titan style's text is.</summary>
+        [System.ComponentModel.Browsable(true), System.ComponentModel.Category("Values"), DefaultValue(HudTextSize.Medium)]
+        public HudTextSize TitanTextSize
         {
-            get { return _satcount; }
+            get { return _titanTextSize; }
             set
             {
-                if (_satcount != value)
+                if (_titanTextSize != value)
                 {
-                    _satcount = value;
+                    _titanTextSize = value;
                     this.Invalidate();
                 }
             }
@@ -263,6 +272,7 @@ namespace MissionPlanner.Controls
 
             f.Width = width;
             f.Height = height;
+            f.TextSize = _titanTextSize;
             // doPaint has bgon off over video and on an overlay
             f.DrawBackground = bgon;
             // the theme's colors, as the legacy HUD draws in (Alt Ground Color sets the ground's)
