@@ -206,7 +206,7 @@ that one would have fit).
 Limits:
 - Encrypted DJI logs cannot be read (that needs a key server).
 - No satellite imagery: only the bundled NaturalEarth base map.
-- Graphs in a window of their own and links to other sites are blocked.
+- Graphs in a window of their own (the graph's toolbar has no button for one) and links to other sites are blocked.
 - When the app is killed, the hard link of the last log stays until the next time a log opens.
 - A window closed before its browser is up, then reopened within a second, may connect that once (nothing of the log goes
   with it).
@@ -273,7 +273,7 @@ Read the `package-lock.json` and `package.json` diff by eye. The pinned hashes d
 that is already in the lockfile: look for new packages, changed `resolved` hosts and new install scripts. Then:
 ```powershell
 npx -y -p node@22.24.0 -p npm@10 -c "npm ci --ignore-scripts"   # only when the lockfile changed
-npx -y -p node@22.24.0 -p npm@10 -c "npm run unit"            # 655 passed, 2 skipped at last count
+npx -y -p node@22.24.0 -p npm@10 -c "npm run unit"            # 729 passed, 2 skipped at last count
 npx -y -p node@22.24.0 -p npm@10 -c "npm run lint"
 npx -y -p node@22.24.0 -p npm@10 -c "npm run package"           # builds, runs check-dist, writes viewer.zip + .sha256
 npx -y -p node@22.24.0 -p npm@10 -c "node scripts/check-reproducible.mjs"   # ends with "0 different"

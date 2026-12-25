@@ -2,5 +2,5 @@
 # The commit pinned in sha= must be on main of the fork (build-viewer.ps1 refuses any commit that is not an ancestor of origin/main).
 # CI builds the zip in its own job (Node 22.24.0 on Windows, see .github\workflows\main.yml) and the release job refuses any zip that does not hash to zipsha256=.
 repo=https://github.com/mrhim08/DHH-UAVLogViewer.git
-sha=f6d35ce574ce923768c774695bfcd26bd42197d3
-zipsha256=5098e099c1f34ec5ead32564d7ea44c58ee589efe21e377e38a6caf9c3893c26
+sha=786d27c8d2124bb85e3c08c4146f0ab53fc8e157
+zipsha256=97ab8f79fc81e617f43275ddd2e777a7c3e9449f313712cd3131a719fcd3602a
