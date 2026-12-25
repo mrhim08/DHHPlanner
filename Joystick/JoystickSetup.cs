@@ -74,21 +74,28 @@ namespace MissionPlanner.Joystick
         }
 
         /// <summary>
-        /// Enables the joystick, or disables it if it is enabled, as the page's Enable button does (through the page while
-        /// one is open). Without the page: the joystick last used if it is plugged in, else the first, with its
-        /// configuration for the connected vehicle's type (else the one last saved) and the options saved.
+        /// Enables the joystick, or disables it, as the page's Enable button does (through the page while one is open);
+        /// nothing if it is so already. Without the page: the joystick last used if it is plugged in, else the first,
+        /// with its configuration for the connected vehicle's type (else the one last saved) and the options saved.
+        /// A caller that runs this after the click passes the link the app had at it; without one, the link it has now.
         /// </summary>
-        public static void ToggleEnabled()
+        public static void SetEnabled(bool on, MAVLinkInterface link = null)
         {
             var page = openPage;
             if (page != null && !page.IsDisposed && !page.startup)
             {
-                page.BUT_enable_Click(page, EventArgs.Empty);
+                page.SetEnabledHere(on, link);
                 return;
             }
 
+            // Enable is for the link the app had at the click
+            link = link ?? MainV2.comPort;
+
             var joy = MainV2.joystick;
-            if (joy != null && joy.enabled)
+            if ((joy != null && joy.enabled) == on)
+                return;
+
+            if (!on)
             {
                 joy.enabled = false;
                 joy.clearRCOverride();
@@ -136,6 +143,10 @@ namespace MissionPlanner.Joystick
             if (joy.ConfigDevice != device || joy.ConfigType != type)
                 joy.LoadConfig(type, device);
 
+            // start goes by the link it is called with
+            if (OffIfLinkChanged(link))
+                return;
+
             if (!joy.start(device))
             {
                 AskToPlugIn();
@@ -144,6 +155,26 @@ namespace MissionPlanner.Joystick
 
             Settings.Instance["joystick_name"] = device;
             MainV2.joystick = joy;
+            OffIfLinkChanged(link);
+        }
+
+        /// <summary>
+        /// Before start and after it: true if the app has gone on to another link by itself since the click on Enable
+        /// (MainV2.SwapTo, which may have looked before the joystick was on). The joystick is then off, turned off here
+        /// or left off by start, and the new vehicle's HUD says so. As in SwapTo, not if the link at the click never had
+        /// a vehicle.
+        /// </summary>
+        private static bool OffIfLinkChanged(MAVLinkInterface link)
+        {
+            // the joystick seen on by SwapTo's last look, or the link it has changed to seen here
+            System.Threading.Thread.MemoryBarrier();
+            var now = MainV2.comPort;
+            if (link.sysidcurrent == 0 || link == now)
+                return false;
+
+            MainV2.TurnJoystickOff(now);
+            now.MAV.cs.messageHigh = MainV2.JoystickOffMessage;
+            return true;
         }
 
         private static void AskToPlugIn()
@@ -918,7 +949,19 @@ namespace MissionPlanner.Joystick
 
         private void BUT_enable_Click(object sender, EventArgs e)
         {
-            if (MainV2.joystick == null || MainV2.joystick.enabled == false)
+            // the button does what it says, whatever has become of the joystick since it was drawn
+            SetEnabledHere(sender == BUT_enable
+                ? BUT_enable.Text == _enableText
+                : MainV2.joystick == null || MainV2.joystick.enabled == false);
+        }
+
+        private void SetEnabledHere(bool on, MAVLinkInterface link = null)
+        {
+            // Enable is for the link the app had at the click
+            link = link ?? MainV2.comPort;
+
+            var off = MainV2.joystick == null || MainV2.joystick.enabled == false;
+            if (on && off)
             {
                 // the configuration the page shows, edits included, not the files again
                 if (MainV2.joystick == null)
@@ -930,18 +973,27 @@ namespace MissionPlanner.Joystick
                 joy.elevons = CHK_elevons.Checked;
                 joy.manual_control = chk_manualcontrol.Checked;
 
+                // start goes by the link it is called with
+                if (OffIfLinkChanged(link))
+                {
+                    ShowState();
+                    return;
+                }
+
                 //show error message if a joystick is not connected when Enable is clicked
                 if (!joy.start(CMB_joysticks.Text))
                 {
                     AskToPlugIn();
                     // the page's own again, to edit
                     OpenConfigJoystick();
+                    ShowState();
                     return;
                 }
 
                 Settings.Instance["joystick_name"] = CMB_joysticks.Text;
+                OffIfLinkChanged(link);
             }
-            else
+            else if (!on && !off)
             {
                 // the page goes on editing the same configuration, on the joystick it has
                 MainV2.joystick.enabled = false;

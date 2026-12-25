@@ -125,6 +125,20 @@ Each has a test in `MissionPlannerTests/` (the files below); after a merge, chec
   handler added there must not wait for the window's thread either; the one there now, in `ToolStripJoystickButton`,
   only posts to it (`BeginInvoke`).
   (`ArduPilot/JoystickReleaseTests.cs`)
+  When the app changes links by itself, `MainV2.SerialReader` calls `MainV2.SwapTo(port)` where Titan has
+  `comPort = port;`; keep that call in a merge. A joystick that is on is turned off before `comPort` changes, and looked
+  for once more after it; nothing is sent and the HUD says so. It stays on if the closed link never had a vehicle, or no
+  other link is open. In `JoystickBase.cs` a reading acts on the link it started with: keep the local `Interface` of
+  `mainloop` (it hides the property, so Titan's lines use it as they are), set after the wait and before `enabled` is
+  looked at, and the link handed from `DoJoystickButtonFunction` down to `ProcessButtonEvent`, whose parameter has that
+  name too; a new button function needs nothing more, but a call out of `mainloop` that acts on the link must be given
+  it. In `start` keep the link read first and compared just before `enabled = true`: if it has changed, the joystick
+  stays off, unless that link never had a vehicle. In `JoystickSetup.cs` keep `SetEnabled(on)`, which does what was
+  clicked and not the opposite of the state, for the page and for `ToolStripJoystickButton.FillMenu`, and
+  `OffIfLinkChanged` before `start` and after it in both ways to enable. Enable is for the link at the click:
+  `FillMenu` reads it in the click event, before `RunLater`, and passes it to `SetEnabled`.
+  (`ArduPilot/JoystickReleaseTests.LinkSwap.cs`, `ArduPilot/JoystickSetupVehicleTests.LinkSwap.cs`,
+  `ArduPilot/JoystickSetupVehicleTests.LinkSwapMoment.cs`)
 - **The Updater changes every file or none**: upstream's `UpdateFiles` in `Updater/Program.cs` is `UpdateSwap` here
   (`Utilities/UpdateSwap.cs`, also linked into `Updater/Updater.csproj`); a conflict there is resolved by taking the fix
   into `UpdateSwap.cs`. `Updater/Program.cs` only calls it, with `UpdateSwap.Turn` first. `UpdateDownload.DeleteLeftovers`

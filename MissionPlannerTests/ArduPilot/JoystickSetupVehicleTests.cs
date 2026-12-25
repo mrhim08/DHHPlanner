@@ -16,7 +16,7 @@ namespace MissionPlanner.ArduPilot.Tests
     /// Meaningful only with no joystick plugged in (the page's joystick box is then empty, as the stand-in's device).
     /// </summary>
     [TestClass]
-    public class JoystickSetupVehicleTests
+    public partial class JoystickSetupVehicleTests
     {
         private const string Plane = "ArduPlane";
         private const string Copter = "ArduCopter2";

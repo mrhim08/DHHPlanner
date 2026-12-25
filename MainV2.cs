@@ -2874,6 +2874,48 @@ namespace MissionPlanner
             }
         }
 
+        /// <summary>
+        /// The app goes on to another link by itself, the chosen one being closed. A joystick that is on is turned off
+        /// before comPort changes, as the sticks and buttons follow comPort; nothing is sent, the link being closed. It
+        /// stays off until Enable. One enabled before the closed link ever had a vehicle stays on. Runs on the link
+        /// reading thread, so takes no lock and waits for nothing.
+        /// </summary>
+        internal static void SwapTo(MAVLinkInterface link)
+        {
+            var hadVehicle = comPort.sysidcurrent != 0;
+            if (hadVehicle)
+                TurnJoystickOff(link);
+
+            comPort = link;
+
+            // one turned on in between was for the link that closed
+            if (hadVehicle)
+                TurnJoystickOff(link);
+        }
+
+        internal const string JoystickOffMessage = "Joystick off: its link closed";
+
+        /// <summary>
+        /// Turns a joystick that is on off, its link having closed, with nothing sent, and says so on the HUD of the
+        /// link given.
+        /// </summary>
+        internal static void TurnJoystickOff(MAVLinkInterface tell)
+        {
+            try
+            {
+                var stick = joystick;
+                if (stick == null || !stick.enabled)
+                    return;
+
+                stick.TurnOff(comPort);
+                tell.MAV.cs.messageHigh = JoystickOffMessage;
+            }
+            catch (Exception ex)
+            {
+                log.Error(ex);
+            }
+        }
+
         private void WaitForJoystickSend()
         {
             var waited = Stopwatch.StartNew();
@@ -3710,7 +3752,7 @@ namespace MissionPlanner
                                 if (port.BaseStream.IsOpen)
                                 {
                                     Console.WriteLine("Main comport shut, swapping to other mav");
-                                    comPort = port;
+                                    SwapTo(port);
                                     break;
                                 }
                             }

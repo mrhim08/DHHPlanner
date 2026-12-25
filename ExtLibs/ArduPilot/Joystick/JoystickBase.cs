@@ -479,8 +479,9 @@ namespace MissionPlanner.Joystick
 
         /// <summary>
         /// A joystick was enabled (start) or disabled, by clearRCOverride (Disable, a lost joystick, closing the app) or
-        /// TurnOff (Disconnect). Raised on the thread that did it, before any release packet. On closing the app it is
-        /// raised with the send lock held, so a handler must not wait for the window's thread.
+        /// TurnOff (Disconnect, or the app changing links by itself). Raised on the thread that did it, before any
+        /// release packet. On closing the app it is raised with the send lock held, so a handler must not wait for the
+        /// window's thread.
         /// </summary>
         public static event Action<JoystickBase> EnabledChanged;
 
@@ -522,10 +523,14 @@ namespace MissionPlanner.Joystick
         /// </summary>
         public void clearRCOverride()
         {
+            TurnOffAndRelease(Interface);
+        }
+
+        private void TurnOffAndRelease(MAVLinkInterface link)
+        {
             // disable it, before continuing
             Volatile.Write(ref enabled, false);
 
-            var link = Interface;
             var mav = link.MAV;
             var stream = link.BaseStream;
 
@@ -684,18 +689,21 @@ namespace MissionPlanner.Joystick
             }
         }
 
-        public void DoJoystickButtonFunction()
+        public void DoJoystickButtonFunction(MAVLinkInterface link)
         {
             foreach (JoyButton but in JoyButtons)
             {
                 if (but.buttonno != -1)
                 {
-                    getButtonState(but, but.buttonno);
+                    getButtonState(but, but.buttonno, link);
                 }
             }
         }
 
-        void ProcessButtonEvent(JoyButton but, bool buttondown)
+        // Interface, here, is the link of the reading the press came with, not the property (the app's link now): an
+        // action that waited for the window's thread acts on that link too. Named as the property so that upstream's
+        // lines below stay as they are.
+        void ProcessButtonEvent(JoyButton but, bool buttondown, MAVLinkInterface Interface)
         {
             if (but.buttonno != -1)
             {
@@ -991,33 +999,33 @@ namespace MissionPlanner.Joystick
         /// </summary>
         /// <param name="buttonno"></param>
         /// <returns></returns>
-        bool getButtonState(JoyButton but, int buttonno)
+        bool getButtonState(JoyButton but, int buttonno, MAVLinkInterface link)
         {
             var buts = state.GetButtons();
 
             // button down
             bool ans = buts[buttonno] && !buttonpressed[buttonno]; // press check + debounce
             if (ans)
-                ButtonDown(but);
+                ButtonDown(but, link);
 
             // button up
             ans = !buts[buttonno] && buttonpressed[buttonno];
             if (ans)
-                ButtonUp(but);
+                ButtonUp(but, link);
 
             buttonpressed[buttonno] = buts[buttonno]; // set only this button
 
             return ans;
         }
 
-        void ButtonDown(JoyButton but)
+        void ButtonDown(JoyButton but, MAVLinkInterface link)
         {
-            ProcessButtonEvent(but, true);
+            ProcessButtonEvent(but, true, link);
         }
 
-        void ButtonUp(JoyButton but)
+        void ButtonUp(JoyButton but, MAVLinkInterface link)
         {
-            ProcessButtonEvent(but, false);
+            ProcessButtonEvent(but, false, link);
         }
 
         public abstract int getNumButtons();
@@ -1383,8 +1391,14 @@ namespace MissionPlanner.Joystick
 
         private Thread loopThread;
 
+        /// <summary>
+        /// Turns the joystick on; false if it can't be opened. True, but left off, if the app has changed links by the
+        /// time it is open and the link at the call had a vehicle: it was being turned on for that one.
+        /// </summary>
         public virtual bool start(string name)
         {
+            var link = Interface;
+
             // started again after a stop: the last loop ends before another reads the joystick
             var last = loopThread;
             if (last != null && last.IsAlive && last != Thread.CurrentThread)
@@ -1403,6 +1417,10 @@ namespace MissionPlanner.Joystick
             {
                 return false;
             }
+
+            // before it is on, not after: one packet would hold the other vehicle's channels for seconds
+            if (link != null && link.sysidcurrent != 0 && link != Interface)
+                return true;
 
             enabled = true;
             OnEnabledChanged();
@@ -1446,6 +1464,10 @@ namespace MissionPlanner.Joystick
 
             while (enabled && IsJoystickValid())
             {
+                // this reading's own link, whatever the app's becomes meanwhile (two loops can be alive at once, so not
+                // a field); named as the property so that upstream's lines below use it as they are
+                var Interface = this.Interface;
+
                 try
                 {
                     var period = TimeSpan.FromSeconds(1.0 / RateHz);
@@ -1455,6 +1477,12 @@ namespace MissionPlanner.Joystick
                         System.Threading.Thread.Sleep(wait);
                     else if (wait < -period)
                         next = clock.Elapsed; // held up: start the schedule again from now
+
+                    // the link first, then enabled: the joystick is turned off before the app's link changes
+                    // (MainV2.SwapTo), so a reading that got the new link finds it off
+                    Interface = this.Interface;
+                    if (!Volatile.Read(ref enabled))
+                        return;
 
                     //joystick stuff
                     state = GetCurrentState();
@@ -1553,14 +1581,14 @@ namespace MissionPlanner.Joystick
 
                     // disable button actions when not connected.
                     if (Interface.BaseStream.IsOpen)
-                        DoJoystickButtonFunction();
+                        DoJoystickButtonFunction(Interface);
 
                     //Console.WriteLine("{0} {1} {2} {3}", Interface.MAV.cs.rcoverridech1, Interface.MAV.cs.rcoverridech2, Interface.MAV.cs.rcoverridech3, Interface.MAV.cs.rcoverridech4);
                 }
                 catch (SharpDX.SharpDXException ex)
                 {
                     log.Error(ex);
-                    clearRCOverride();
+                    TurnOffAndRelease(Interface);
                     LostAction();
                     return;
                 }

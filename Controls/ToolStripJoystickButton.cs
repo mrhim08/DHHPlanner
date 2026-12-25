@@ -106,12 +106,19 @@ namespace MissionPlanner.Controls
         /// </summary>
         private void FillMenu(ContextMenuStrip strip)
         {
-            strip.Items.Add(new ToolStripMenuItem(JoystickEnabled ? "Disable" : "Enable", null,
-                (s, e) => RunLater(() =>
+            // read once: the item does what it says, whatever has become of the joystick since the menu opened
+            var enable = !JoystickEnabled;
+            strip.Items.Add(new ToolStripMenuItem(enable ? "Enable" : "Disable", null,
+                (s, e) =>
                 {
-                    JoystickSetup.ToggleEnabled();
-                    ShowState();
-                })));
+                    // the action runs after the menu has closed, but the link is the one at the click
+                    var link = MainV2.comPort;
+                    RunLater(() =>
+                    {
+                        JoystickSetup.SetEnabled(enable, link);
+                        ShowState();
+                    });
+                }));
             strip.Items.Add(new ToolStripMenuItem("Settings", null, (s, e) => RunLater(JoystickSetup.Open)));
         }
 

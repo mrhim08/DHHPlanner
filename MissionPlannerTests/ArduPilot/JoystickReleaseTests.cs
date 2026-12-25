@@ -22,7 +22,7 @@ namespace MissionPlanner.ArduPilot.Tests
     /// link in memory that decodes every write; nothing leaves the process.
     /// </summary>
     [TestClass]
-    public class JoystickReleaseTests
+    public partial class JoystickReleaseTests
     {
         private const string Main = "MissionPlanner.MainV2";
 
