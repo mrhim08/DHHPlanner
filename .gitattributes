@@ -3,3 +3,6 @@
 
 # Shipped as downloaded from ardupilot.org; the motor page compares them with fresh downloads byte for byte
 MotorFrames/*.svg -text
+
+# LF on disk too: LogViewer\build-viewer.ps1 keeps the line endings it finds
+LogViewer/UPSTREAM text eol=lf
