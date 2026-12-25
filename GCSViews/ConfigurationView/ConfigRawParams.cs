@@ -1258,60 +1258,81 @@ namespace MissionPlanner.GCSViews.ConfigurationView
         {
             DateTime start = DateTime.Now;
             var focused = Params.ContainsFocus;
+            // what filtering sets, to be set back if it fails (GetRowState leaves the rows shared)
+            var searchedEarly = _searchedEarly;
+            var shown = new bool[Params.RowCount];
+            for (var i = 0; i < shown.Length; i++)
+                shown[i] = (Params.Rows.GetRowState(i) & DataGridViewElementStates.Visible) != 0;
             Params.Visible = false;
-            _searchedEarly = searchfor.Length >= 2 && _metadataShown < Params.RowCount;
-            if (searchfor.Length >= 2 || searchfor.Length == 0)
+            try
             {
-                Regex filter = new Regex(searchfor.Replace("*", ".*").Replace("..*", ".*"), RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.Singleline);
-
-                foreach (DataGridViewRow row in Params.Rows)
+                _searchedEarly = searchfor.Length >= 2 && _metadataShown < Params.RowCount;
+                if (searchfor.Length >= 2 || searchfor.Length == 0)
                 {
-                    string name = row.Cells[Command.Index].Value.ToString();
-                    if (name != filterPrefix.TrimEnd('_') && !name.StartsWith(filterPrefix))
+                    Regex filter = ParamSearch.Filter(searchfor);
+
+                    foreach (DataGridViewRow row in Params.Rows)
                     {
-                        row.Visible = false;
-                        continue;
+                        string name = row.Cells[Command.Index].Value.ToString();
+                        if (name != filterPrefix.TrimEnd('_') && !name.StartsWith(filterPrefix))
+                        {
+                            row.Visible = false;
+                            continue;
+                        }
+                        foreach (DataGridViewCell cell in row.Cells)
+                        {
+                            if (cell.Value != null && filter.IsMatch(cell.Value.ToString()))
+                            {
+                                row.Visible = true;
+                                break;
+                            }
+                            row.Visible = false;
+                        }
                     }
-                    foreach (DataGridViewCell cell in row.Cells)
+                }
+
+                if (chk_modified.Checked)
+                {
+                    foreach (DataGridViewRow row in Params.Rows)
                     {
-                        if (cell.Value != null && filter.IsMatch(cell.Value.ToString()))
+                        // is it modified? - always show
+                        if (_changes.ContainsKey(row.Cells[Command.Index].Value))
                         {
                             row.Visible = true;
-                            break;
                         }
-                        row.Visible = false;
+                        else
+                        {
+                            row.Visible = false;
+                        }
                     }
                 }
-            }
 
-            if (chk_modified.Checked)
-            {
-                foreach (DataGridViewRow row in Params.Rows)
+                if (chk_none_default.Checked)
                 {
-                    // is it modified? - always show
-                    if (_changes.ContainsKey(row.Cells[Command.Index].Value))
+                    foreach (DataGridViewRow row in Params.Rows)
                     {
-                        row.Visible = true;
-                    }
-                    else
-                    {
-                        row.Visible = false;
+                        row.Visible = Convert.ToString(row.Cells[Default_value.Index].Value) !=
+                                      Convert.ToString(row.Cells[Value.Index].Value);
                     }
                 }
             }
-
-            if (chk_none_default.Checked)
+            catch
             {
-                foreach (DataGridViewRow row in Params.Rows)
+                _searchedEarly = searchedEarly;
+                for (var i = 0; i < shown.Length; i++)
                 {
-                    row.Visible = Convert.ToString(row.Cells[Default_value.Index].Value) !=
-                                  Convert.ToString(row.Cells[Value.Index].Value);
+                    if (((Params.Rows.GetRowState(i) & DataGridViewElementStates.Visible) != 0) != shown[i])
+                        Params.Rows[i].Visible = shown[i];
                 }
-            }
 
-            Params.Visible = true;
-            if (focused)
-                Params.Focus();
+                throw;
+            }
+            finally
+            {
+                Params.Visible = true;
+                if (focused)
+                    Params.Focus();
+            }
 
             // what is found from its start, and among all of them the current one
             var current = searchfor.Length == 0 && Params.CurrentRow?.Visible == true ? Params.CurrentRow.Index : -1;

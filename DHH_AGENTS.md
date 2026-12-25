@@ -137,8 +137,11 @@ Each has a test in `MissionPlannerTests/` (the files below); after a merge, chec
   clicked and not the opposite of the state, for the page and for `ToolStripJoystickButton.FillMenu`, and
   `OffIfLinkChanged` before `start` and after it in both ways to enable. Enable is for the link at the click:
   `FillMenu` reads it in the click event, before `RunLater`, and passes it to `SetEnabled`.
+  In `getDevices` and `getJoyStickByName` keep the looks at `DeviceLister`, which keeps the joystick page's tests off
+  the computer's joysticks.
   (`ArduPilot/JoystickReleaseTests.LinkSwap.cs`, `ArduPilot/JoystickSetupVehicleTests.LinkSwap.cs`,
-  `ArduPilot/JoystickSetupVehicleTests.LinkSwapMoment.cs`)
+  `ArduPilot/JoystickSetupVehicleTests.LinkSwapMoment.cs`, `ArduPilot/JoystickSetupVehicleTests.Devices.cs`,
+  `ArduPilot/JoystickSetupVehicleTests.DevicesChecks.cs`)
 - **The Updater changes every file or none**: upstream's `UpdateFiles` in `Updater/Program.cs` is `UpdateSwap` here
   (`Utilities/UpdateSwap.cs`, also linked into `Updater/Updater.csproj`); a conflict there is resolved by taking the fix
   into `UpdateSwap.cs`. `Updater/Program.cs` only calls it, with `UpdateSwap.Turn` first. `UpdateDownload.DeleteLeftovers`

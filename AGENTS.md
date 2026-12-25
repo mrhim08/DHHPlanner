@@ -636,7 +636,8 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
   (`_optionsRow`) and holds it: the table doesn't enter a row while `processToScreen` puts the rows in (`_filling`), so
   the control is taken out first and made for the current row after (`ShowCurrentOptions`), as it is wherever another
   row turns out to be current (`optionsControlUpateBounds`). It loads the documentation of the rows in view first and
-  then the rest in batches, which the search needs.
+  then the rest in batches, which the search needs. `Utilities/ParamSearch.Filter` makes the search box's pattern (`*`
+  is any run of characters; text that is not a valid pattern is searched for as plain text).
 - **Parameter files.** `ConfigRawParams` Load sorts the file against the table with `Utilities/ParamFileLoad` and
   reports the calibration, out-of-range and missing ones once, a `ParamReportSection` table each (the file's value and
   the vehicle's, with the section's choice) in `Controls/ParamReportDialog`, not through the cell's per-value prompts;

@@ -1766,8 +1766,14 @@ namespace MissionPlanner.Joystick
             return hatMoved;
         }
 
+        // for tests: when set, stands in for the computer's joysticks, and none is opened by name
+        internal static Func<IList<string>> DeviceLister;
+
         public static IList<string> getDevices()
         {
+            if (DeviceLister != null)
+                return DeviceLister();
+
             if (pid == PlatformID.Unix)
             {
                 return JoystickLinux.getDevices();
@@ -1780,6 +1786,9 @@ namespace MissionPlanner.Joystick
 
         public static JoystickBase getJoyStickByName(string name)
         {
+            if (DeviceLister != null)
+                return null;
+
             if (pid == PlatformID.Unix)
             {
                 return JoystickLinux.getJoyStickByName(name);

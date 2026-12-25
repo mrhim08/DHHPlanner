@@ -534,6 +534,7 @@ Behavior that differs from upstream because the fork fixed it:
 - The app starts without the log thumbnail handler's DLL, and where Windows won't let it make its simulator folder (Controlled Folder Access)
 - Copter tuning shows no error for a value clicked while the firmware's version isn't known (a log playing back), and versions with a letter (4.5.7a) are read
 - The Parameters page's Non-default filter takes parameters without a default, and the table doesn't go blank when the row it was on is hidden by the search
+- A Parameters page search for text that is not a valid pattern (`a[`) finds that text, where upstream's left the table empty
 - Unplugging one vehicle's USB link closes that link only, not the vehicle chosen
 - The DATA map's camera footprint, and the gimbal video's point under the mouse and click to aim, wait until the camera reports where it looks (`CAMERA_FOV_STATUS`), where upstream puts them at latitude 0, longitude 0; a click on the video's center lines turns the gimbal too
 - SSH (terminal, SCP/SFTP log download, Solo tools) uses SSH.NET 2026, with current key exchanges and ciphers and the `ScpClient` security fixes (upstream PR [#3729](https://github.com/ArduPilot/MissionPlanner/pull/3729))

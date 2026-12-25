@@ -13,7 +13,7 @@ namespace MissionPlanner.ArduPilot.Tests
     /// <summary>
     /// The joystick page never runs a configuration of another vehicle type than the connected vehicle's, once the
     /// joystick is not enabled. The real page, with a stand-in joystick and links, files in a temporary folder.
-    /// Meaningful only with no joystick plugged in (the page's joystick box is then empty, as the stand-in's device).
+    /// It lists a stand-in list of joysticks (Devices.cs): the page's joystick box is empty, as the stand-in's device.
     /// </summary>
     [TestClass]
     public partial class JoystickSetupVehicleTests
