@@ -203,19 +203,30 @@ Limits:
   `WEBVIEW2_USER_DATA_FOLDER` names. When the app opens, `Browsers.ClearCrashDumps` (`Program.Start`) keeps each
   browser folder's files there with the extension `.dmp` within 30 MB (`Browsers.DumpLimit`), the newest; a dump made while
   the app runs stays until the next time it opens. (`DHH/BrowsersTests.cs`)
-- The browser of those other pages (the WebView2 runtime, on `about:blank`) makes TCP connections to port 443 outside
-  the computer: 2 or 3 at each of 62 openings of a test window, measured on 2026-12-23 (29) and 2026-12-24 (33), whether
-  or not a crash followed. The test's watcher read the TCP and UDP tables about 16 times a second for the 16 to 45 s of
-  an opening, so there may have been more. They went to 23 addresses, each in a block registered to Microsoft
-  Corporation (ARIN): 22 in ranges Microsoft publishes for its Microsoft 365 services, and the 23rd (150.171.22.17),
-  which is not in that list, the address `config.edge.skype.com` resolved to on 2026-12-24. None is in a block that
-  these hosts, taken from the URLs in TitanPlanner's code, resolved to that day: `titandynamics.aero` and
-  `titan-dynamics.github.io` (GitHub's addresses), `us.i.posthog.com` (its usage statistics; Amazon's) and `github.com`,
-  where Titan's repository and updates are. Not known: the names asked for, what was sent, whose service is behind an
-  address (a block registered to Microsoft can hold a server one of its cloud customers rents; `github.com` was in two
-  such blocks that day, neither a block these 23 are in), and where the UDP socket seen at 6 of the openings sent, if it
-  did (the UDP table has no remote address). This is the browser alone: what the app's own code sends was not measured
-  here (its usage statistics are off, `Tracking.OptOut`). Only View Log's browser is set up to make none.
+- The browser of those other pages (the WebView2 runtime) connects on its own, whatever page it shows, `about:blank`
+  too; nothing seen went to Titan or PostHog. Measured 2026-12-24 in a test window with its net log, for 60 s after
+  the page had loaded, nothing clicked: `about:blank`, AM32, EdgeTX Buddy and the Motor Setup guide, 12 openings in
+  new folders and 15 in folders used once before (the app's is a used one). The words `titan` and `posthog` are in
+  none of the net logs, and no TCP connection seen was to an address that `titandynamics.aero`,
+  `titan-dynamics.github.io` or `us.i.posthog.com` resolved to on 2026-12-25. One of the 27 could not be judged whole:
+  two connections had no name, and one UDP socket was not in the net log.
+- What that browser connects to by itself (what each is for is inferred from names and paths): `edge.microsoft.com`
+  (component updates, about 60 s after it opens); in a new folder `config.edge.skype.com` (its configuration; the
+  request has an ID that was the same in 12 new folders); on the three websites `*.smartscreen.microsoft.com`
+  (SmartScreen's checks, on EdgeTX Buddy also its telemetry); not at every opening, downloads over port 80 from
+  `msedge.b.tlu.dl.delivery.mp.microsoft.com` (content-delivery networks' addresses); and in a folder used before, 2
+  or 3 connections of the main browser process to Microsoft's Exchange Online ranges, which its net log does not have
+  (the Windows DNS cache had their address under `substrate.office.com` at 14 of 15 openings; judged on 2026-12-22
+  most likely the Microsoft account's profile and picture, not proven). At every opening it also looks up the name
+  `wpad` (proxy auto-detection). What the POSTs and those last connections send is not known.
+- Those pages' own servers: AM32 `am32.ca`, `matomo.am32.ca` (its usage statistics), `api.iconify.design`; EdgeTX
+  Buddy `buddy.edgetx.org`, `cloudbuild.edgetx.org`, `api.github.com`, Google Fonts, `cloudflareinsights.com`
+  (Cloudflare's statistics); the guide `ardupilot.org`, `firmware.ardupilot.org`, `plausible.ardupilot.org` (its
+  statistics), `i.creativecommons.org`, `licensebuttons.net`, `www.paypalobjects.com`.
+- Not measured there: the LRS backpack page (it needs the radio's WiFi; with no answer from `10.0.0.1` the app starts
+  no browser), connections shorter than about 60 ms outside the net log, what a Windows service does for the browser,
+  anything after the first minute or a click, another computer or user, and what the app's own code sends (its usage
+  statistics are off, `Tracking.OptOut`). Only View Log's browser is set up to make no connection.
 - If the app's shared browser environment cannot be created (no WebView2 runtime), a page that is open keeps that error
   until it is opened again.
 - A user who sets `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` on the machine can change the arguments (that is how the net
