@@ -159,10 +159,38 @@ namespace MissionPlanner.Joystick
         }
 
         /// <summary>
+        /// The joystick of the command line: false if start fails, the app's joystick as before. Else it is the app's
+        /// joystick, on or off as start left it, and off if the app has gone on to another link by itself meanwhile.
+        /// </summary>
+        internal static bool StartFromCommandLine(JoystickBase joy, string name)
+        {
+            var link = MainV2.comPort;
+            var before = MainV2.joystick;
+            var started = false;
+            try
+            {
+                // the app's before start, so that SwapTo sees the one being turned on
+                MainV2.joystick = joy;
+                started = joy.start(name);
+            }
+            finally
+            {
+                if (!started)
+                    MainV2.joystick = before;
+            }
+
+            if (!started)
+                return false;
+
+            OffIfLinkChanged(link);
+            return true;
+        }
+
+        /// <summary>
         /// Before start and after it: true if the app has gone on to another link by itself since the click on Enable
-        /// (MainV2.SwapTo, which may have looked before the joystick was on). The joystick is then off, turned off here
-        /// or left off by start, and the new vehicle's HUD says so. As in SwapTo, not if the link at the click never had
-        /// a vehicle.
+        /// (MainV2.SwapTo, which may have looked before the joystick was on; for the command line, since its start). The
+        /// joystick is then off, turned off here or left off by start, and the new vehicle's HUD says so. As in SwapTo,
+        /// not if the link at the click never had a vehicle.
         /// </summary>
         private static bool OffIfLinkChanged(MAVLinkInterface link)
         {

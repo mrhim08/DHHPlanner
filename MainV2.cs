@@ -2883,14 +2883,30 @@ namespace MissionPlanner
         internal static void SwapTo(MAVLinkInterface link)
         {
             var hadVehicle = comPort.sysidcurrent != 0;
-            if (hadVehicle)
-                TurnJoystickOff(link);
+            try
+            {
+                if (hadVehicle)
+                {
+                    // no steering until the last look is done, whatever turns the joystick on meanwhile
+                    Volatile.Write(ref JoystickBase.LinkChanging, true);
+                    TurnJoystickOff(link);
+                }
 
-            comPort = link;
+                comPort = link;
+            }
+            finally
+            {
+                // this look or start's read of comPort sees the other's write
+                Thread.MemoryBarrier();
 
-            // one turned on in between was for the link that closed
-            if (hadVehicle)
-                TurnJoystickOff(link);
+                // one turned on in between was for the link that closed; off before the flag, also if a handler of
+                // comPort's change threw
+                if (hadVehicle)
+                {
+                    TurnJoystickOff(link);
+                    Volatile.Write(ref JoystickBase.LinkChanging, false);
+                }
+            }
         }
 
         internal const string JoystickOffMessage = "Joystick off: its link closed";
@@ -4711,12 +4727,7 @@ namespace MissionPlanner
                     // the type given, not the one last saved for
                     joy.LoadConfig(JoystickBase.ConfigTypeFor(MainV2.comPort.MAV.cs.firmware), cmds["joy"]);
 
-                    if (joy.start(cmds["joy"]))
-                    {
-                        MainV2.joystick = joy;
-                        MainV2.joystick.enabled = true;
-                    }
-                    else
+                    if (!JoystickSetup.StartFromCommandLine(joy, cmds["joy"]))
                     {
                         CustomMessageBox.Show("Failed to start joystick");
                     }

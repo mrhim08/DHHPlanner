@@ -516,6 +516,9 @@ namespace MissionPlanner.Joystick
         /// </summary>
         public readonly object SendLock = new object();
 
+        // set while MainV2.SwapTo changes the app's link from one with a vehicle: no steering packet is written
+        public static bool LinkChanging;
+
         /// <summary>
         /// Turns the joystick off at once, on the calling thread and before it takes a lock, as TurnOff does; then, once
         /// the send lock is had, sends the release to the link, vehicle and stream read at the call. It sends nothing if
@@ -556,19 +559,29 @@ namespace MissionPlanner.Joystick
         {
             // off first: the send thread builds its packet from the overrides, then checks enabled
             Volatile.Write(ref enabled, false);
-            ZeroOverrides(link.MAV);
+            // none when the link start was turning the joystick on for is gone
+            if (link != null)
+                ZeroOverrides(link.MAV);
             OnEnabledChanged();
         }
 
         /// <summary>
         /// Writes a steering packet built for the stream given, unless the joystick is off or the link has another
-        /// stream by the time the link's write lock is had.
+        /// stream by the time the link's write lock is had, the app is changing links, or start is turning the joystick
+        /// on for another link.
         /// </summary>
         public void SendSteering(MAVLinkInterface link, MissionPlanner.Comms.ICommsSerial builtFor, object packet)
         {
             lock (link.writelock)
             {
-                if (!Volatile.Read(ref enabled) || !ReferenceEquals(link.BaseStream, builtFor))
+                // LinkChanging before enabled: SwapTo turns off before it clears it
+                if (Volatile.Read(ref LinkChanging) || !Volatile.Read(ref enabled) ||
+                    !ReferenceEquals(link.BaseStream, builtFor))
+                    return;
+
+                // enabled looked at again after it: start turns off before it drops StartingFor
+                var startingFor = Volatile.Read(ref StartingFor);
+                if ((startingFor != null && startingFor != link) || !Volatile.Read(ref enabled))
                     return;
 
                 link.sendPacket(packet, link.MAV.sysid, link.MAV.compid);
@@ -1391,9 +1404,12 @@ namespace MissionPlanner.Joystick
 
         private Thread loopThread;
 
+        // the link start is turning the joystick on for, until it has read the app's link again (SendSteering)
+        internal MAVLinkInterface StartingFor;
+
         /// <summary>
         /// Turns the joystick on; false if it can't be opened. True, but left off, if the app has changed links by the
-        /// time it is open and the link at the call had a vehicle: it was being turned on for that one.
+        /// time it is on and the link at the call had a vehicle: it was being turned on for that one.
         /// </summary>
         public virtual bool start(string name)
         {
@@ -1419,10 +1435,30 @@ namespace MissionPlanner.Joystick
             }
 
             // before it is on, not after: one packet would hold the other vehicle's channels for seconds
-            if (link != null && link.sysidcurrent != 0 && link != Interface)
+            var startingFor = link != null && link.sysidcurrent != 0 ? link : null;
+            if (startingFor != null && startingFor != Interface)
                 return true;
 
-            enabled = true;
+            try
+            {
+                // named before it is on: no steering packet goes to another link before this one is read again
+                Volatile.Write(ref StartingFor, startingFor);
+                Volatile.Write(ref enabled, true);
+                // this or SwapTo's look sees the other's write
+                Thread.MemoryBarrier();
+
+                var now = Interface;
+                if (startingFor != null && startingFor != now)
+                {
+                    TurnOff(now);
+                    return true;
+                }
+            }
+            finally
+            {
+                Volatile.Write(ref StartingFor, null);
+            }
+
             OnEnabledChanged();
 
             System.Threading.Thread t11 = new System.Threading.Thread(new System.Threading.ThreadStart(mainloop))

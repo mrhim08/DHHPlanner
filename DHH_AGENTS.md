@@ -132,8 +132,13 @@ Each has a test in `MissionPlannerTests/` (the files below); after a merge, chec
   `mainloop` (it hides the property, so Titan's lines use it as they are), set after the wait and before `enabled` is
   looked at, and the link handed from `DoJoystickButtonFunction` down to `ProcessButtonEvent`, whose parameter has that
   name too; a new button function needs nothing more, but a call out of `mainloop` that acts on the link must be given
-  it. In `start` keep the link read first and compared just before `enabled = true`: if it has changed, the joystick
-  stays off, unless that link never had a vehicle. In `JoystickSetup.cs` keep `SetEnabled(on)`, which does what was
+  it. In `start` keep the link read first, compared before `enabled` is set and read again after it: if it has changed,
+  the joystick stays off, unless that link never had a vehicle. Keep `StartingFor`, which holds `SendSteering` to that
+  link until `start` has read it again, the barrier after it in `start` and the one in `SwapTo`, `LinkChanging`, so that
+  no steering packet is written to the new link while `SwapTo` changes from a link with a vehicle (one already past the
+  check for the old link may still be written to the old link; from a link that never had a vehicle the flag is not
+  set), and the command line's
+  `JoystickSetup.StartFromCommandLine`, where the joystick is the app's before `start`. In `JoystickSetup.cs` keep `SetEnabled(on)`, which does what was
   clicked and not the opposite of the state, for the page and for `ToolStripJoystickButton.FillMenu`, and
   `OffIfLinkChanged` before `start` and after it in both ways to enable. Enable is for the link at the click:
   `FillMenu` reads it in the click event, before `RunLater`, and passes it to `SetEnabled`.
@@ -141,7 +146,10 @@ Each has a test in `MissionPlannerTests/` (the files below); after a merge, chec
   the computer's joysticks.
   (`ArduPilot/JoystickReleaseTests.LinkSwap.cs`, `ArduPilot/JoystickSetupVehicleTests.LinkSwap.cs`,
   `ArduPilot/JoystickSetupVehicleTests.LinkSwapMoment.cs`, `ArduPilot/JoystickSetupVehicleTests.Devices.cs`,
-  `ArduPilot/JoystickSetupVehicleTests.DevicesChecks.cs`)
+  `ArduPilot/JoystickSetupVehicleTests.DevicesChecks.cs`, `ArduPilot/JoystickReleaseTests.StartWindow.cs`,
+  `ArduPilot/JoystickCommandLineTests.cs`, `ArduPilot/JoystickDeviceListIlTests.cs`,
+  `ArduPilot/JoystickDeviceListIlCheck.cs`, `ArduPilot/JoystickReleaseTests.LinkChanging.cs`,
+  `ArduPilot/JoystickReleaseTests.CommandMoment.cs`, `ArduPilot/JoystickReleaseTests.SwapThrows.cs`)
 - **The Updater changes every file or none**: upstream's `UpdateFiles` in `Updater/Program.cs` is `UpdateSwap` here
   (`Utilities/UpdateSwap.cs`, also linked into `Updater/Updater.csproj`); a conflict there is resolved by taking the fix
   into `UpdateSwap.cs`. `Updater/Program.cs` only calls it, with `UpdateSwap.Turn` first. `UpdateDownload.DeleteLeftovers`
