@@ -143,7 +143,9 @@ Each has a test in `MissionPlannerTests/` (the files below); after a merge, chec
   `OffIfLinkChanged` before `start` and after it in both ways to enable. Enable is for the link at the click:
   `FillMenu` reads it in the click event, before `RunLater`, and passes it to `SetEnabled`.
   In `getDevices` and `getJoyStickByName` keep the looks at `DeviceLister`, which keeps the joystick page's tests off
-  the computer's joysticks.
+  the computer's joysticks. In `start` keep the `return false` while the last reading loop has not ended, and
+  `StillReading`, by which the page leaves the device alone (`ArduPilot/JoystickLoopRestartTests.cs`,
+  `ArduPilot/JoystickSetupBusyEnableTests.cs`, `ArduPilot/JoystickReleaseTests.HeldPressRestart.cs`).
   (`ArduPilot/JoystickReleaseTests.LinkSwap.cs`, `ArduPilot/JoystickSetupVehicleTests.LinkSwap.cs`,
   `ArduPilot/JoystickSetupVehicleTests.LinkSwapMoment.cs`, `ArduPilot/JoystickSetupVehicleTests.Devices.cs`,
   `ArduPilot/JoystickSetupVehicleTests.DevicesChecks.cs`, `ArduPilot/JoystickReleaseTests.StartWindow.cs`,

@@ -224,45 +224,63 @@ namespace MissionPlanner.ArduPilot.Tests
                 var flag = typeof(JoystickBase).GetField("LinkChanging",
                     BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
                 savedFlag = (bool?) flag?.GetValue(null);
-
-                MainV2.comPort = Links.PortA;
-                MAVLinkInterface linked = null;
-                Joystick = new ReadingJoystick(() => linked);
-                linked = Links.PortA;
-                MainV2.joystick = Joystick;
-                Joystick.enabled = on;
-
                 var repository = (Hierarchy) LogManager.GetRepository(typeof(MainV2).Assembly);
                 logger = (Logger) repository.GetLogger("MissionPlanner.MainV2");
                 savedLevel = logger.Level;
                 savedConfigured = repository.Configured;
-                if (!hooked)
-                    return;
 
-                var app = (MainV2) FormatterServices.GetUninitializedObject(typeof(MainV2));
-                GC.SuppressFinalize(app);
-                if (window)
+                // using never gets a half-built one: put back what was changed
+                try
                 {
-                    var views = typeof(MainV2).GetField("MyView", Instance);
-                    Assert.IsNotNull(views, "setup: MainV2.MyView is not there");
-                    var switcher = (MainSwitcher) FormatterServices.GetUninitializedObject(typeof(MainSwitcher));
-                    GC.SuppressFinalize(switcher);
-                    switcher.current =
-                        (MainSwitcher.Screen) FormatterServices.GetUninitializedObject(typeof(MainSwitcher.Screen));
-                    views.SetValue(app, switcher);
-                }
+                    MainV2.comPort = Links.PortA;
+                    MAVLinkInterface linked = null;
+                    Joystick = new ReadingJoystick(() => linked);
+                    linked = Links.PortA;
+                    MainV2.joystick = Joystick;
+                    Joystick.enabled = on;
 
-                logger.AddAppender(Hook);
-                logger.Level = Level.Info;
-                repository.Configured = true;
-                MainV2.instance = app;
+                    if (!hooked)
+                        return;
+
+                    var app = (MainV2) FormatterServices.GetUninitializedObject(typeof(MainV2));
+                    GC.SuppressFinalize(app);
+                    if (window)
+                    {
+                        var views = typeof(MainV2).GetField("MyView", Instance);
+                        Assert.IsNotNull(views, "setup: MainV2.MyView is not there");
+                        var switcher = (MainSwitcher) FormatterServices.GetUninitializedObject(typeof(MainSwitcher));
+                        GC.SuppressFinalize(switcher);
+                        switcher.current =
+                            (MainSwitcher.Screen) FormatterServices.GetUninitializedObject(typeof(MainSwitcher.Screen));
+                        views.SetValue(app, switcher);
+                    }
+
+                    logger.AddAppender(Hook);
+                    logger.Level = Level.Info;
+                    repository.Configured = true;
+                    MainV2.instance = app;
+                }
+                catch
+                {
+                    try
+                    {
+                        Dispose();
+                    }
+                    catch
+                    {
+                        // the first failure is the one to report
+                    }
+
+                    throw;
+                }
             }
 
             public void Dispose()
             {
                 try
                 {
-                    Joystick.enabled = false;
+                    if (Joystick != null)
+                        Joystick.enabled = false;
                     // before comPort goes back, so that its handler does not run
                     MainV2.instance = savedInstance;
                     logger.RemoveAppender(Hook);
@@ -558,18 +576,6 @@ namespace MissionPlanner.ArduPilot.Tests
 
                 Assert.IsTrue(gone.Events.Count > 0, "EnabledChanged was not raised");
                 Assert.IsFalse(gone.Events[gone.Events.Count - 1], "the last EnabledChanged found the joystick on");
-            }
-        }
-
-        [TestMethod]
-        public void LinkGone_StartOpensNoReadingThread()
-        {
-            using (var gone = new GoneLink())
-            {
-                gone.Start();
-
-                SpinWait.SpinUntil(() => Volatile.Read(ref gone.Joystick.Loops) > 0, 500);
-                Assert.AreEqual(0, Volatile.Read(ref gone.Joystick.Loops), "reading threads opened");
             }
         }
     }

@@ -149,7 +149,7 @@ namespace MissionPlanner.Joystick
 
             if (!joy.start(device))
             {
-                AskToPlugIn();
+                SayNotStarted(joy.StillReading);
                 return;
             }
 
@@ -208,6 +208,15 @@ namespace MissionPlanner.Joystick
         private static void AskToPlugIn()
         {
             CustomMessageBox.Show("Plug in a joystick first.", "No joystick");
+        }
+
+        // why start returned false: the last reading loop has not ended, or else no joystick to open
+        private static void SayNotStarted(bool busy)
+        {
+            if (busy)
+                CustomMessageBox.Show("The joystick is still busy. Try again.", "Joystick busy");
+            else
+                AskToPlugIn();
         }
 
         public JoystickSetup()
@@ -1011,9 +1020,12 @@ namespace MissionPlanner.Joystick
                 //show error message if a joystick is not connected when Enable is clicked
                 if (!joy.start(CMB_joysticks.Text))
                 {
-                    AskToPlugIn();
-                    // the page's own again, to edit
-                    OpenConfigJoystick();
+                    // looked at before the message, during which the last reading loop may end
+                    var busy = joy.StillReading;
+                    SayNotStarted(busy);
+                    // the page's own again, to edit; not while the last loop still reads the device
+                    if (!busy)
+                        OpenConfigJoystick();
                     ShowState();
                     return;
                 }

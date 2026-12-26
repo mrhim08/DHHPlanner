@@ -460,7 +460,6 @@ namespace MissionPlanner.ArduPilot.Tests
             public volatile bool Lost;
             // button 0, as the readings from here on find it
             public volatile bool Down = true;
-            public int Readings;
             // the reading loops alive
             public int Loops;
             private volatile bool ranOut;
@@ -510,7 +509,6 @@ namespace MissionPlanner.ArduPilot.Tests
 
             public override IMyJoystickState GetCurrentState()
             {
-                Interlocked.Increment(ref Readings);
                 InHand.Set();
                 if (!Go.Wait(TimeSpan.FromSeconds(20)))
                     ranOut = true;
@@ -703,73 +701,6 @@ namespace MissionPlanner.ArduPilot.Tests
                     joystick.End();
                 }
             }
-        }
-
-        // T11
-
-        // the press waits for the window's thread while the joystick is turned off and started again, so that the
-        // first reading loop, held, is still alive beside the new one
-        private static void APressHeldWhileASecondLoopReads(bool linkChanges, Action<TwoLinks> check)
-        {
-            using (var two = new TwoLinks())
-            {
-                two.Attach();
-                var window = new HeldSend();
-                var joystick = HeldReadingJoystick.Started(window);
-                try
-                {
-                    MainV2.joystick = joystick;
-                    joystick.Go.Set();
-                    Assert.IsTrue(window.Pending.Wait(5000),
-                        "setup: the button's action was never sent to the window's thread");
-
-                    if (linkChanges)
-                        LinkOneClosesAndTheAppGoesToLinkTwo(two, joystick);
-                    else
-                        joystick.TurnOff(two.PortOne);
-                    // the button is up from here: a command seen from now on is the earlier press's
-                    joystick.Down = false;
-                    int readings = joystick.Readings;
-                    // start gives the held loop its one second, then starts another
-                    Assert.IsTrue(joystick.start(null), "the joystick did not start again");
-                    Assert.IsTrue(SpinWait.SpinUntil(() => joystick.Readings >= readings + 3, 5000),
-                        "setup: the second loop is not reading");
-                    Assert.AreEqual(2, joystick.Loops, "setup: the two reading loops are not both alive");
-                    Assert.AreEqual(0, two.LinkOne.Writes.Count + two.LinkTwo.Writes.Count,
-                        "setup: something was written before the window's thread ran the action");
-
-                    window.Run();
-                    window.AssertHeld();
-
-                    check(two);
-                }
-                finally
-                {
-                    window.Abandon();
-                    joystick.End();
-                }
-            }
-        }
-
-        [TestMethod]
-        public void AButtonPressHeldWhileASecondReadingLoopRunsSendsNothingOnTheNewLink()
-        {
-            // the control: with the app's link unchanged the held action writes on it
-            APressHeldWhileASecondLoopReads(false, two =>
-            {
-                Assert.AreEqual(1, MountCommands(two.LinkOne),
-                    "setup: the held action sent no command, so its absence would prove nothing");
-                Assert.AreEqual(0, two.LinkTwo.Writes.Count, "setup: the other link got packets");
-            });
-
-            APressHeldWhileASecondLoopReads(true, two =>
-            {
-                int commands = MountCommands(two.LinkTwo);
-                Assert.AreEqual(0, commands,
-                    "the other vehicle got " + commands + " command(s) from a button pressed before the link changed: " +
-                    "a second reading loop gave the held press its own link");
-                Assert.AreEqual(0, two.LinkTwo.Writes.Count, "the other link got packets");
-            });
         }
 
         // T12

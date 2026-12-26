@@ -1404,12 +1404,15 @@ namespace MissionPlanner.Joystick
 
         private Thread loopThread;
 
+        // the last reading loop has not ended: after start returns false, that is why, and the device is still in use
+        public bool StillReading => loopThread != null && loopThread.IsAlive && loopThread != Thread.CurrentThread;
+
         // the link start is turning the joystick on for, until it has read the app's link again (SendSteering)
         internal MAVLinkInterface StartingFor;
 
         /// <summary>
-        /// Turns the joystick on; false if it can't be opened. True, but left off, if the app has changed links by the
-        /// time it is on and the link at the call had a vehicle: it was being turned on for that one.
+        /// Turns the joystick on; false if it can't be opened, or the last reading loop has not ended. True, but left off,
+        /// if the app has changed links by the time it is on and the link at the call had a vehicle: it was being turned on for that one.
         /// </summary>
         public virtual bool start(string name)
         {
@@ -1419,8 +1422,10 @@ namespace MissionPlanner.Joystick
             var last = loopThread;
             if (last != null && last.IsAlive && last != Thread.CurrentThread)
             {
-                enabled = false;
-                last.Join(1000);
+                Volatile.Write(ref enabled, false);
+                // still reading it: no second loop, and the next start looks at it again
+                if (!last.Join(1000))
+                    return false;
             }
 
             // the configuration for this joystick, if it holds another's

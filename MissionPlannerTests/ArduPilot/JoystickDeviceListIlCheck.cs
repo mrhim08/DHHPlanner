@@ -18,7 +18,9 @@ namespace MissionPlanner.ArduPilot.Tests
         {
             Unknown,
             Zero, // null, false or 0
-            NonZero // the field when it is not null, true or 1
+            NonZero, // true or 1
+            StandIn, // the delegate read from the field, not null
+            Result // what that delegate returned, which may be null
         }
 
         private sealed class Instruction
@@ -57,23 +59,31 @@ namespace MissionPlanner.ArduPilot.Tests
 
         /// <summary>
         /// What is wrong with the method while the field is not null: a path that calls a real lister, one that calls
-        /// anything other than the field's delegate, or one that ends without calling the delegate. Empty if right.
+        /// anything other than the field's delegate, one that ends without calling the delegate, or one that returns
+        /// something other than what the delegate returned; or that the method writes the field. Empty if right.
         /// </summary>
         public static List<string> WithTheStandIn(MethodInfo method, FieldInfo standIn, Func<MethodBase, bool> real)
         {
             var wrong = new List<string>();
-            Walk(method, standIn, Value.NonZero, (called, state) =>
+            // after a write the field no longer holds the stand-in
+            if (Read(method.GetMethodBody().GetILAsByteArray()).Values.Any(a =>
+                    a.Code == OpCodes.Stsfld && method.Module.ResolveField(a.Argument) == standIn))
+                wrong.Add("writes " + standIn.Name);
+            Walk(method, standIn, Value.StandIn, (called, standInCalled, state) =>
             {
                 if (real(called))
                     wrong.Add("calls the real lister " + called.DeclaringType.Name + "." + called.Name);
-                else if (called.Name == "Invoke" && called.DeclaringType == standIn.FieldType)
+                else if (standInCalled)
                     state.Invoked = true;
                 else
                     wrong.Add("calls " + called.DeclaringType.Name + "." + called.Name);
-            }, state =>
+            }, (state, thrown) =>
             {
                 if (!state.Invoked)
                     wrong.Add("returns without calling " + standIn.Name);
+                else if (!thrown && method.ReturnType != typeof(void) &&
+                         state.Stack[state.Stack.Count - 1] != Value.Result)
+                    wrong.Add("returns something other than what " + standIn.Name + " returned");
             });
             return wrong.Distinct().ToList();
         }
@@ -82,11 +92,11 @@ namespace MissionPlanner.ArduPilot.Tests
         public static List<string> RealListersWithout(MethodInfo method, FieldInfo standIn, Func<MethodBase, bool> real)
         {
             var called = new List<string>();
-            Walk(method, standIn, Value.Zero, (target, state) =>
+            Walk(method, standIn, Value.Zero, (target, standInCalled, state) =>
             {
                 if (real(target))
                     called.Add(target.DeclaringType.Name + "." + target.Name);
-            }, state => { });
+            }, (state, thrown) => { });
             return called.Distinct().ToList();
         }
 
@@ -148,8 +158,8 @@ namespace MissionPlanner.ArduPilot.Tests
             return list;
         }
 
-        private static void Walk(MethodInfo method, FieldInfo standIn, Value field, Action<MethodBase, State> call,
-            Action<State> returns)
+        private static void Walk(MethodInfo method, FieldInfo standIn, Value field,
+            Action<MethodBase, bool, State> call, Action<State, bool> returns)
         {
             var body = method.GetMethodBody();
             if (body.ExceptionHandlingClauses.Count > 0)
@@ -190,20 +200,14 @@ namespace MissionPlanner.ArduPilot.Tests
         }
 
         private static void Step(MethodInfo method, Instruction instruction, State state, FieldInfo standIn, Value field,
-            Stack<State> open, Action<MethodBase, State> call, Action<State> returns)
+            Stack<State> open, Action<MethodBase, bool, State> call, Action<State, bool> returns)
         {
             var code = instruction.Code;
             var name = code.Name;
 
-            if (code == OpCodes.Ret)
+            if (code == OpCodes.Ret || code == OpCodes.Throw)
             {
-                returns(state);
-                return;
-            }
-
-            if (code == OpCodes.Throw)
-            {
-                returns(state);
+                returns(state, code == OpCodes.Throw);
                 return;
             }
 
@@ -223,7 +227,7 @@ namespace MissionPlanner.ArduPilot.Tests
                     Pop(state);
                 else if (name.StartsWith("brtrue") || name.StartsWith("brfalse"))
                 {
-                    var value = Pop(state);
+                    var value = Truth(Pop(state));
                     if (value != Value.Unknown)
                         taken = (value == Value.NonZero) == name.StartsWith("brtrue") ? Value.NonZero : Value.Zero;
                 }
@@ -271,8 +275,8 @@ namespace MissionPlanner.ArduPilot.Tests
                 if (code == OpCodes.Ceq)
                     state.Stack.Add(same);
                 // "x != null" is cgt.un with null
-                else if (right == Value.Zero && left != Value.Unknown)
-                    state.Stack.Add(left);
+                else if (right == Value.Zero)
+                    state.Stack.Add(Truth(left));
                 else
                     state.Stack.Add(Value.Unknown);
             }
@@ -281,11 +285,15 @@ namespace MissionPlanner.ArduPilot.Tests
                 var target = method.Module.ResolveMethod(instruction.Argument);
                 int count = target.GetParameters().Length +
                             (code != OpCodes.Newobj && !target.IsStatic ? 1 : 0);
+                // the receiver is under the arguments
+                var standInCalled = code == OpCodes.Callvirt && target.Name == "Invoke" &&
+                                    target.DeclaringType == standIn.FieldType &&
+                                    state.Stack[state.Stack.Count - count] == Value.StandIn;
                 for (int i = 0; i < count; i++)
                     Pop(state);
-                call(target, state);
+                call(target, standInCalled, state);
                 if (code == OpCodes.Newobj || target is MethodInfo info && info.ReturnType != typeof(void))
-                    state.Stack.Add(Value.Unknown);
+                    state.Stack.Add(standInCalled ? Value.Result : Value.Unknown);
             }
             else
             {
@@ -298,9 +306,19 @@ namespace MissionPlanner.ArduPilot.Tests
             open.Push(state.Copy(instruction.Next));
         }
 
+        // Zero, NonZero or Unknown, as a condition sees the value
+        private static Value Truth(Value value)
+        {
+            if (value == Value.StandIn)
+                return Value.NonZero;
+            return value == Value.Result ? Value.Unknown : value;
+        }
+
         // NonZero: equal; Zero: not equal. Two values not zero need not be equal
         private static Value Same(Value left, Value right)
         {
+            left = Truth(left);
+            right = Truth(right);
             if (left == Value.Zero && right == Value.Zero)
                 return Value.NonZero;
             if (left == Value.Zero && right == Value.NonZero || left == Value.NonZero && right == Value.Zero)

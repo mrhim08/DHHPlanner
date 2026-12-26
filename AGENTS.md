@@ -585,7 +585,8 @@ the git log has those. `ChangeLog.txt` is upstream's and is not maintained here.
   joystick since they were drawn.
   Enable is for the link at the click (the toolbar reads it in the click event and passes it to `SetEnabled`):
   `OffIfLinkChanged` looks before `start` and after it, and `JoystickBase.start` itself once the device is open (left
-  off, it still returns true). `start` names the link it turns on for (`StartingFor`), reads the link again once on,
+  off, it still returns true); while the last reading loop has not ended within its 1 s wait, `start` returns false and
+  starts no second loop (`StillReading`: the page then leaves the device alone and says so). `start` names the link it turns on for (`StartingFor`), reads the link again once on,
   and no steering packet goes to another link meanwhile; while `SwapTo` changes from a link with a vehicle, none is
   written to the new link (`JoystickBase.LinkChanging`; one already past the check for the old link may still be written
   to the old link, and from a link that never had a vehicle the flag is not set); the command line starts its joystick through `JoystickSetup.StartFromCommandLine`, where
