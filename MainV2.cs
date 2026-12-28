@@ -406,23 +406,7 @@ namespace MissionPlanner
 
         Controls.MainSwitcher MyView;
 
-        private static DisplayView _displayConfiguration = File.Exists(DisplayViewExtensions.custompath)
-            ? new DisplayView().Custom()
-            : new DisplayView().Advanced();
-
-        public static event EventHandler LayoutChanged;
-
-        public static DisplayView DisplayConfiguration
-        {
-            get { return _displayConfiguration; }
-            set
-            {
-                _displayConfiguration = value;
-                Settings.Instance["displayview"] = _displayConfiguration.ConvertToString();
-                LayoutChanged?.Invoke(null, EventArgs.Empty);
-            }
-        }
-
+        public static DisplayView DisplayConfiguration { get; } = new DisplayView();
 
         public static bool ShowAirports { get; set; }
         public static bool ShowTFR { get; set; }
@@ -454,8 +438,6 @@ namespace MissionPlanner
                 }
             }
         }
-
-        //public static event EventHandler LayoutChanged;
 
         /// <summary>
         /// Active Comport interface
@@ -665,42 +647,6 @@ namespace MissionPlanner
 
         public static bool TerminalTheming = true;
 
-        public void updateLayout(object sender, EventArgs e)
-        {
-            MenuSimulation.Visible = DisplayConfiguration.displaySimulation;
-            MenuHelp.Visible = false;
-            MissionPlanner.Controls.BackstageView.BackstageView.Advanced = DisplayConfiguration.isAdvancedMode;
-
-            // force autohide on
-            if (DisplayConfiguration.autoHideMenuForce)
-            {
-                AutoHideMenu(true);
-                Settings.Instance["menu_autohide"] = true.ToString();
-                autoHideToolStripMenuItem.Visible = false;
-            }
-            else if (Settings.Instance.GetBoolean("menu_autohide"))
-            {
-                AutoHideMenu(Settings.Instance.GetBoolean("menu_autohide"));
-                Settings.Instance["menu_autohide"] = Settings.Instance.GetBoolean("menu_autohide").ToString();
-            }
-
-
-
-            //Flight data page
-            if (MainV2.instance.FlightData != null)
-            {
-                //hide menu items
-                MainV2.instance.FlightData.updateDisplayView();
-            }
-
-            if (MainV2.instance.FlightPlanner != null)
-            {
-                //hide menu items
-                MainV2.instance.FlightPlanner.updateDisplayView();
-            }
-        }
-
-
         public MainV2()
         {
             log.Info("Mainv2 ctor");
@@ -732,7 +678,7 @@ namespace MissionPlanner
             speech_armed_only = Settings.Instance.GetBoolean("speech_armed_only", false);
 
             // force language to be loaded
-            L10N.GetConfigLang();
+            bool hasCatalog = L10N.UseCatalog();
 
             ShowAirports = true;
 
@@ -801,7 +747,7 @@ namespace MissionPlanner
 
             View = MyView;
 
-            if (Settings.Instance.ContainsKey("language") && !string.IsNullOrEmpty(Settings.Instance["language"]))
+            if (!hasCatalog && Settings.Instance.ContainsKey("language") && !string.IsNullOrEmpty(Settings.Instance["language"]))
             {
                 changelanguage(CultureInfoEx.GetCultureInfo(Settings.Instance["language"]));
             }
@@ -873,6 +819,10 @@ namespace MissionPlanner
             _joystickButton = new ToolStripJoystickButton();
             MainMenu.Items.Insert(MainMenu.Items.IndexOf(toolStripVehicleState) + 1, _joystickButton);
             _joystickButton.AvailableChanged += (joystickSender, joystickArgs) => toolStripVehicleState.Refit();
+            // the vehicle's controls, shown while connected, are between it and the screen buttons
+            _joystickButton.BesideScreens = !toolStripVehicleState.Available;
+            toolStripVehicleState.AvailableChanged += (vehicleSender, vehicleArgs) =>
+                _joystickButton.BesideScreens = !toolStripVehicleState.Available;
             JoystickDevices.Start(this);
 
             _connectionControl.ShowLinkStats += (sender, e) => ShowConnectionStatsForm();
@@ -1050,42 +1000,10 @@ namespace MissionPlanner
                 Environment.Exit(1);
             }
 
-            //set first instance display configuration
-            if (DisplayConfiguration == null)
-            {
-                DisplayConfiguration = DisplayConfiguration.Advanced();
-            }
-
-            // load old config
-            if (Settings.Instance["advancedview"] != null)
-            {
-                if (Settings.Instance.GetBoolean("advancedview") == true)
-                {
-                    DisplayConfiguration = new DisplayView().Advanced();
-                }
-
-                // remove old config
-                Settings.Instance.Remove("advancedview");
-            } //// load this before the other screens get loaded
-
-            if (Settings.Instance["displayview"] != null)
-            {
-                try
-                {
-                    DisplayConfiguration = Settings.Instance.GetDisplayView("displayview");
-                    //Force new view in case of saved view in config.xml
-                    DisplayConfiguration.displayAdvancedParams = false;
-                    DisplayConfiguration.displayStandardParams = false;
-                    DisplayConfiguration.displayFullParamList = true;
-                }
-                catch
-                {
-                    DisplayConfiguration = DisplayConfiguration.Advanced();
-                }
-            }
-
-            LayoutChanged += updateLayout;
-            LayoutChanged(null, EventArgs.Empty);
+            MenuHelp.Visible = false;
+            MissionPlanner.Controls.BackstageView.BackstageView.Advanced = DisplayConfiguration.isAdvancedMode;
+            FlightData.updateDisplayView();
+            FlightPlanner.updateDisplayView();
 
             if (Settings.Instance["CHK_GDIPlus"] != null)
                 GCSViews.FlightData.myhud.opengl = !bool.Parse(Settings.Instance["CHK_GDIPlus"].ToString());
@@ -1374,6 +1292,9 @@ namespace MissionPlanner
             // the connection's box on the bar in the bar's color
             if (_connectionControl != null)
                 _connectionControl.BackColor = displayicons.bgcolor;
+
+            // drawn in the theme's colors
+            _joystickButton?.Control.Invalidate();
 
             // Use new unified icons with theme recoloring
             MenuFlightData.Image = ThemeManager.RecolorMenuIcon(Properties.Resources.icon_fly);
@@ -5503,11 +5424,20 @@ namespace MissionPlanner
             _barAway = 0;
         }
 
+        /// <summary>Autohide, from the bar's right-click menu and the Planner settings, and kept.</summary>
+        public bool AutoHideBar
+        {
+            get { return autoHideToolStripMenuItem.Checked; }
+            set
+            {
+                AutoHideMenu(value);
+                Settings.Instance["menu_autohide"] = value.ToString();
+            }
+        }
+
         private void autoHideToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            AutoHideMenu(autoHideToolStripMenuItem.Checked);
-
-            Settings.Instance["menu_autohide"] = autoHideToolStripMenuItem.Checked.ToString();
+            AutoHideBar = autoHideToolStripMenuItem.Checked;
         }
 
         void AutoHideMenu(bool hide)

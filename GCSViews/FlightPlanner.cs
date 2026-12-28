@@ -1342,7 +1342,7 @@ namespace MissionPlanner.GCSViews
 
             // said beside the button for a moment, whether or not the box below shows
             lbl_status.Text = string.Format(Strings.VerifyHeightUpdated, changed);
-            toolTip1.Show(lbl_status.Text, BUT_verifyheight, 0, BUT_verifyheight.Height + 2, 3000);
+            toolTip1.Show(Translations.Of(lbl_status.Text), BUT_verifyheight, 0, BUT_verifyheight.Height + 2, 3000);
 
             if (noTerrain > 0 || noPosition > 0)
             {
@@ -2638,23 +2638,31 @@ namespace MissionPlanner.GCSViews
         {
             try
             {
-                // check if we are setting the initial state
-                if (MainMap.MapProvider != GMapProviders.EmptyProvider &&
-                    (GMapProvider) comboBoxMapType.SelectedItem == MapboxUser.Instance)
+                if ((GMapProvider) comboBoxMapType.SelectedItem == MapboxUser.Instance)
                 {
+                    // the user's own map, by its share link: asked for as it is picked, and the last one given as the planner
+                    // starts with it
+                    var picked = Settings.Instance["MapType"] != MapboxUser.Instance.Name;
                     var url = Settings.Instance["MapBoxURL", ""];
-                    InputBox.Show("Enter MapBox Share URL", "Enter MapBox Share URL", ref url);
-                    var match = Regex.Matches(url, @"\/styles\/[^\/]+\/([^\/]+)\/([^\/\.]+).*access_token=([^#&=]+)");
-                    if (match != null)
+                    if (picked && InputBox.Show("Enter MapBox Share URL", "Enter MapBox Share URL", ref url) ==
+                        DialogResult.Cancel)
                     {
-                        MapboxUser.Instance.UserName = match[0].Groups[1].Value;
-                        MapboxUser.Instance.StyleId = match[0].Groups[2].Value;
-                        MapboxUser.Instance.MapKey = match[0].Groups[3].Value;
+                        comboBoxMapType.SelectedItem = MainMap.MapProvider;
+                        return;
+                    }
+
+                    var match = Regex.Match(url, @"\/styles\/[^\/]+\/([^\/]+)\/([^\/\.]+).*access_token=([^#&=]+)");
+                    if (match.Success)
+                    {
+                        MapboxUser.Instance.UserName = match.Groups[1].Value;
+                        MapboxUser.Instance.StyleId = match.Groups[2].Value;
+                        MapboxUser.Instance.MapKey = match.Groups[3].Value;
                         Settings.Instance["MapBoxURL"] = url;
                     }
-                    else
+                    else if (picked)
                     {
                         CustomMessageBox.Show(Strings.InvalidField, Strings.ERROR);
+                        comboBoxMapType.SelectedItem = MainMap.MapProvider;
                         return;
                     }
                 }
@@ -7484,53 +7492,20 @@ Column 1: Field type (RALLY is the only one at the moment -- may have RALLY_LAND
                 ((System.Timers.Timer) sender).Stop();
 
             string mapType = Settings.Instance["MapType"];
-            if (!string.IsNullOrEmpty(mapType))
+            try
             {
-                try
-                {
-                    var index = GMapProviders.List.FindIndex(x => (x.Name == mapType));
+                // the map saved, else Google's satellite map: none is saved yet, or the one saved isn't in the list (a map
+                // taken out of it), which would leave both maps blank. Found by its provider, as some languages translate
+                // its name
+                var index = string.IsNullOrEmpty(mapType) ? -1 : GMapProviders.List.FindIndex(x => (x.Name == mapType));
+                if (index == -1)
+                    index = GMapProviders.List.IndexOf(GMapProviders.GoogleSatelliteMap);
 
-                    if (index != -1) comboBoxMapType.SelectedIndex = index;
-                }
-                catch (Exception ex)
-                {
-                    log.Error(ex);
-                }
+                if (index != -1) comboBoxMapType.SelectedIndex = index;
             }
-            else
+            catch (Exception ex)
             {
-                if (L10N.ConfigLang.IsChildOf(CultureInfo.GetCultureInfo("zh-Hans")))
-                {
-                    CustomMessageBox.Show(
-                        "亲爱的中国用户，为保证地图使用正常，已为您将默认地图自动切换到具有中国特色的【谷歌中国卫星地图】！\r\n与默认【谷歌卫星地图】的区别：使用.cn服务器，加入火星坐标修正\r\n如果您所在的地区仍然无法使用，天书同时推荐必应或高德地图，其它地图由于没有加入坐标修正功能，为确保飞行安全，请谨慎选择",
-                        "默认地图已被切换");
-
-                    try
-                    {
-                        var index = GMapProviders.List.FindIndex(x => (x.Name == "谷歌中国卫星地图"));
-
-                        if (index != -1) comboBoxMapType.SelectedIndex = index;
-                    }
-                    catch (Exception ex)
-                    {
-                        log.Error(ex);
-                    }
-                }
-                else
-                {
-                    mapType = "GoogleSatelliteMap";
-                    // set default
-                    try
-                    {
-                        var index = GMapProviders.List.FindIndex(x => (x.Name == mapType));
-
-                        if (index != -1) comboBoxMapType.SelectedIndex = index;
-                    }
-                    catch (Exception ex)
-                    {
-                        log.Error(ex);
-                    }
-                }
+                log.Error(ex);
             }
         }
 

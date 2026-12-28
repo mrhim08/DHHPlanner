@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -24,7 +25,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
             page.Add(ProfileCard(), 20);
             // two side by side on all but a narrow page
             page.Add(new CardGrid(420, GeneralCard(), AppearanceCard(), UnitsCard(), ConnectionCard(), RatesCard(), MessagesCard(),
-                MapsCard(), UpdatesCard()) {Packed = true});
+                UpdatesCard()) {Packed = true});
             page.AddHeading("Keyboard shortcuts");
             page.Add(ShortcutsTable());
             Controls.Add(page);
@@ -88,11 +89,30 @@ namespace MissionPlanner.GCSViews.ConfigurationView
             // together as wide as the boxes under them
             card.Add(label4, Choice(CMB_theme, ThemeText, 142),
                 Cell.Of(BUT_themecustom, 70, "Edit the theme's colors, the HUD's too, or make one of your own"));
-            card.Add(label93, Cell.Of(CMB_language));
-            card.Add(label5, Cell.Of(CMB_Layout));
+            card.Add(label93, Choice(CMB_language, a => NameOf((CultureInfo) a)));
+            card.Add("Autohide top bar", Cell.Tick(() => MainV2.instance.AutoHideBar, a => MainV2.instance.AutoHideBar = a));
             card.Add("Always start full screen", Cell.Tick(() => Settings.Instance.GetBoolean("always_fullscreen", true),
                 a => Settings.Instance["always_fullscreen"] = a.ToString()));
+            // the settings with a window of their own
+            card.AddAcross(new ButtonCell(() => "2D Map settings", ShowMap2DSettings),
+                new ButtonCell(() => "3D Map settings", ShowMap3DSettings)).Ruled = true;
             return card;
+        }
+
+        private void ShowMap2DSettings()
+        {
+            if (FlightData.instance != null)
+                FlightData.instance.ShowMap2DSettings();
+            else
+                Map2DSettingsDialog.Show(this);
+        }
+
+        private void ShowMap3DSettings()
+        {
+            if (FlightData.instance != null)
+                FlightData.instance.ShowMap3DSettings();
+            else
+                Map3DSettingsDialog.Show(this, Map3DSettings.Load());
         }
 
         // its file's name: DHH.mpsystheme is DHH, and one of the user's is as they named it
@@ -195,29 +215,6 @@ namespace MissionPlanner.GCSViews.ConfigurationView
             Tick(card, chk_slowMachine);
             // DHHPlanner sends no statistics, so there is nothing to opt out of: chk_analytics is left off the page
             Tick(card, CHK_mavdebug);
-            return card;
-        }
-
-        // the settings with a window of their own
-        private SettingsCard MapsCard()
-        {
-            const int wide = 110;
-            var card = new SettingsCard("Maps and joystick");
-            card.Add("2D map", new ButtonCell(() => "Settings", () =>
-            {
-                if (FlightData.instance != null)
-                    FlightData.instance.ShowMap2DSettings();
-                else
-                    Map2DSettingsDialog.Show(this);
-            }) {Width = wide});
-            card.Add("3D map", new ButtonCell(() => "Settings", () =>
-            {
-                if (FlightData.instance != null)
-                    FlightData.instance.ShowMap3DSettings();
-                else
-                    Map3DSettingsDialog.Show(this, Map3DSettings.Load());
-            }) {Width = wide});
-            card.Add(label96, Cell.Of(BUT_Joystick, wide));
             return card;
         }
 

@@ -57,7 +57,6 @@
             this.label97 = new System.Windows.Forms.Label();
             this.CMB_speedunits = new System.Windows.Forms.ComboBox();
             this.CMB_distunits = new System.Windows.Forms.ComboBox();
-            this.label96 = new System.Windows.Forms.Label();
             this.label95 = new System.Windows.Forms.Label();
             this.CHK_speechbattery = new System.Windows.Forms.CheckBox();
             this.CHK_speechcustom = new System.Windows.Forms.CheckBox();
@@ -76,7 +75,6 @@
             this.CHK_maprotation = new System.Windows.Forms.CheckBox();
             this.label2 = new System.Windows.Forms.Label();
             this.CHK_disttohomeflightdata = new System.Windows.Forms.CheckBox();
-            this.BUT_Joystick = new MissionPlanner.Controls.MyButton();
             this.BUT_videostop = new MissionPlanner.Controls.MyButton();
             this.BUT_videostart = new MissionPlanner.Controls.MyButton();
             this.label3 = new System.Windows.Forms.Label();
@@ -96,8 +94,6 @@
             this.chk_tfr = new System.Windows.Forms.CheckBox();
             this.chk_temp = new System.Windows.Forms.CheckBox();
             this.chk_norcreceiver = new System.Windows.Forms.CheckBox();
-            this.CMB_Layout = new System.Windows.Forms.ComboBox();
-            this.label5 = new System.Windows.Forms.Label();
             this.CHK_AutoParamCommit = new System.Windows.Forms.CheckBox();
             this.chk_shownofly = new System.Windows.Forms.CheckBox();
             this.label6 = new System.Windows.Forms.Label();
@@ -409,11 +405,6 @@
             this.CMB_distunits.Name = "CMB_distunits";
             this.CMB_distunits.SelectedIndexChanged += new System.EventHandler(this.CMB_distunits_SelectedIndexChanged);
             // 
-            // label96
-            // 
-            resources.ApplyResources(this.label96, "label96");
-            this.label96.Name = "label96";
-            // 
             // label95
             // 
             resources.ApplyResources(this.label95, "label95");
@@ -538,14 +529,6 @@
             this.CHK_disttohomeflightdata.Name = "CHK_disttohomeflightdata";
             this.CHK_disttohomeflightdata.UseVisualStyleBackColor = true;
             this.CHK_disttohomeflightdata.CheckedChanged += new System.EventHandler(this.CHK_disttohomeflightdata_CheckedChanged);
-            // 
-            // BUT_Joystick
-            // 
-            resources.ApplyResources(this.BUT_Joystick, "BUT_Joystick");
-            this.BUT_Joystick.Name = "BUT_Joystick";
-            this.BUT_Joystick.TextColorNotEnabled = System.Drawing.Color.FromArgb(((int)(((byte)(64)))), ((int)(((byte)(87)))), ((int)(((byte)(4)))));
-            this.BUT_Joystick.UseVisualStyleBackColor = true;
-            this.BUT_Joystick.Click += new System.EventHandler(this.BUT_Joystick_Click);
             // 
             // BUT_videostop
             // 
@@ -682,19 +665,6 @@
             this.chk_norcreceiver.Name = "chk_norcreceiver";
             this.chk_norcreceiver.UseVisualStyleBackColor = true;
             this.chk_norcreceiver.CheckedChanged += new System.EventHandler(this.chk_norcreceiver_CheckedChanged);
-            // 
-            // CMB_Layout
-            // 
-            this.CMB_Layout.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList;
-            this.CMB_Layout.FormattingEnabled = true;
-            resources.ApplyResources(this.CMB_Layout, "CMB_Layout");
-            this.CMB_Layout.Name = "CMB_Layout";
-            this.CMB_Layout.SelectedIndexChanged += new System.EventHandler(this.CMB_Layout_SelectedIndexChanged);
-            // 
-            // label5
-            // 
-            resources.ApplyResources(this.label5, "label5");
-            this.label5.Name = "label5";
             // 
             // CHK_AutoParamCommit
             // 
@@ -975,8 +945,6 @@
             this.Controls.Add(this.CMB_altunits);
             this.Controls.Add(this.chk_shownofly);
             this.Controls.Add(this.CHK_AutoParamCommit);
-            this.Controls.Add(this.label5);
-            this.Controls.Add(this.CMB_Layout);
             this.Controls.Add(this.chk_norcreceiver);
             this.Controls.Add(this.chk_temp);
             this.Controls.Add(this.chk_tfr);
@@ -1034,7 +1002,6 @@
             this.Controls.Add(this.label97);
             this.Controls.Add(this.CMB_speedunits);
             this.Controls.Add(this.CMB_distunits);
-            this.Controls.Add(this.label96);
             this.Controls.Add(this.label95);
             this.Controls.Add(this.CHK_speechbattery);
             this.Controls.Add(this.CHK_speechcustom);
@@ -1049,7 +1016,6 @@
             this.Controls.Add(this.CHK_hudshow);
             this.Controls.Add(this.label92);
             this.Controls.Add(this.CMB_videosources);
-            this.Controls.Add(this.BUT_Joystick);
             this.Controls.Add(this.BUT_videostop);
             this.Controls.Add(this.BUT_videostart);
             this.Controls.Add(this.label13);
@@ -1095,7 +1061,6 @@
         private System.Windows.Forms.Label label97;
         private System.Windows.Forms.ComboBox CMB_speedunits;
         private System.Windows.Forms.ComboBox CMB_distunits;
-        private System.Windows.Forms.Label label96;
         private System.Windows.Forms.Label label95;
         private System.Windows.Forms.CheckBox CHK_speechbattery;
         private System.Windows.Forms.CheckBox CHK_speechcustom;
@@ -1110,7 +1075,6 @@
         private System.Windows.Forms.CheckBox CHK_hudshow;
         private System.Windows.Forms.Label label92;
         private System.Windows.Forms.ComboBox CMB_videosources;
-        private Controls.MyButton BUT_Joystick;
         private Controls.MyButton BUT_videostop;
         private Controls.MyButton BUT_videostart;
         private System.Windows.Forms.Label label1;
@@ -1134,8 +1098,6 @@
         private System.Windows.Forms.CheckBox chk_tfr;
         private System.Windows.Forms.CheckBox chk_temp;
         private System.Windows.Forms.CheckBox chk_norcreceiver;
-        public System.Windows.Forms.ComboBox CMB_Layout;
-        private System.Windows.Forms.Label label5;
         private System.Windows.Forms.CheckBox CHK_AutoParamCommit;
         private System.Windows.Forms.CheckBox chk_shownofly;
         private System.Windows.Forms.Label label6;

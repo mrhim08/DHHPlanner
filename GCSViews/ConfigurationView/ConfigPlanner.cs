@@ -1,6 +1,5 @@
 ﻿using DirectShowLib;
 using MissionPlanner.Controls;
-using MissionPlanner.Joystick;
 using MissionPlanner.Maps;
 using MissionPlanner.Utilities;
 using System;
@@ -29,10 +28,6 @@ namespace MissionPlanner.GCSViews.ConfigurationView
             SuspendLayout();
 
             InitializeComponent();
-            CMB_Layout.Items.Add(DisplayNames.Basic);
-            CMB_Layout.Items.Add(DisplayNames.Advanced);
-            CMB_Layout.Items.Add(DisplayNames.Custom);
-
             txt_log_dir.TextChanged += OnLogDirTextChanged;
             // one that isn't there isn't taken
             txt_log_dir.Leave += (s, e) => txt_log_dir.Text = Settings.Instance.LogDir;
@@ -48,6 +43,15 @@ namespace MissionPlanner.GCSViews.ConfigurationView
 
             BuildPage();
             ResumeLayout(false);
+        }
+
+        // a language in itself, whatever the one in use, with its country where there is another of it
+        private string NameOf(CultureInfo language)
+        {
+            bool alone = _languages.Count(a => a.TwoLetterISOLanguageName == language.TwoLetterISOLanguageName) == 1;
+            while (alone && !language.IsNeutralCulture && !language.Parent.Equals(CultureInfo.InvariantCulture))
+                language = language.Parent;
+            return language.TextInfo.ToTitleCase(language.NativeName.Substring(0, 1)) + language.NativeName.Substring(1);
         }
 
         /// <summary>
@@ -166,29 +170,6 @@ namespace MissionPlanner.GCSViews.ConfigurationView
 
         private void LoadSettings()
         {
-            if (MainV2.DisplayConfiguration.displayName == DisplayNames.Advanced)
-            {
-                CMB_Layout.SelectedIndex = 1;
-            }
-            else if (MainV2.DisplayConfiguration.displayName == DisplayNames.Basic)
-            {
-                CMB_Layout.SelectedIndex = 0;
-            }
-            else if (MainV2.DisplayConfiguration.displayName == DisplayNames.Custom)
-            {
-                CMB_Layout.SelectedIndex = 2;
-            }
-            else
-            {
-                CMB_Layout.SelectedIndex = 0;
-            }
-
-            if (!MainV2.DisplayConfiguration.displayPlannerLayout)
-            {
-                label5.Visible = false;
-                CMB_Layout.Visible = false;
-            }
-
             // set distance/speed unit states
             CMB_distunits.DataSource = Enum.GetNames(typeof(distances));
             CMB_speedunits.DataSource = Enum.GetNames(typeof(speeds));
@@ -211,10 +192,11 @@ namespace MissionPlanner.GCSViews.ConfigurationView
             }
 
             // setup language selection
+            // the ones the whole app is in first
             var cultureCodes = new[]
             {
-                "en-US", "zh-Hans", "zh-TW", "ru-RU", "Fr", "Pl", "it-IT", "es-ES", "de-DE", "ja-JP", "id-ID", "ko-KR",
-                "ar", "pt", "tr", "ru-KZ", "uk"
+                "en-US", "es-ES", "Fr", "de-DE",
+                "zh-Hans", "zh-TW", "ru-RU", "Pl", "it-IT", "ja-JP", "id-ID", "ko-KR", "ar", "pt", "tr", "ru-KZ", "uk"
             };
 
             _languages = cultureCodes
@@ -222,22 +204,20 @@ namespace MissionPlanner.GCSViews.ConfigurationView
                 .Where(c => c != null)
                 .ToList();
 
-            CMB_language.DisplayMember = "DisplayName";
             CMB_language.DataSource = _languages;
-            var currentUiCulture = Thread.CurrentThread.CurrentUICulture;
-
-            for (var i = 0; i < _languages.Count; i++)
+            var language = L10N.GetConfigLang();
+            // or the same one of another country, as Mexico's Spanish
+            int at = _languages.FindIndex(a => language.IsChildOf(a));
+            if (at < 0)
+                at = _languages.FindIndex(a => a.TwoLetterISOLanguageName == language?.TwoLetterISOLanguageName);
+            if (at >= 0)
             {
-                if (currentUiCulture.IsChildOf(_languages[i]))
+                try
                 {
-                    try
-                    {
-                        CMB_language.SelectedIndex = i;
-                    }
-                    catch
-                    {
-                    }
-                    break;
+                    CMB_language.SelectedIndex = at;
+                }
+                catch
+                {
                 }
             }
 
@@ -570,11 +550,6 @@ namespace MissionPlanner.GCSViews.ConfigurationView
                     return;
                 Settings.Instance["speechbatterypercent"] = speechstring;
             }
-        }
-
-        private void BUT_Joystick_Click(object sender, EventArgs e)
-        {
-            JoystickSetup.Open();
         }
 
         private void CMB_distunits_SelectedIndexChanged(object sender, EventArgs e)
@@ -1043,26 +1018,6 @@ namespace MissionPlanner.GCSViews.ConfigurationView
         private void chk_norcreceiver_CheckedChanged(object sender, EventArgs e)
         {
             Settings.Instance["norcreceiver"] = chk_norcreceiver.Checked.ToString();
-        }
-
-        private void CMB_Layout_SelectedIndexChanged(object sender, EventArgs e)
-        {
-            // only as one is chosen, which puts all that the layout has back to its own
-            if (startup)
-                return;
-            if ((DisplayNames)CMB_Layout.SelectedItem == DisplayNames.Advanced)
-            {
-                MainV2.DisplayConfiguration = MainV2.DisplayConfiguration.Advanced();
-            }
-            else if ((DisplayNames)CMB_Layout.SelectedItem == DisplayNames.Basic)
-            {
-                MainV2.DisplayConfiguration = MainV2.DisplayConfiguration.Basic();
-            }
-            else if ((DisplayNames)CMB_Layout.SelectedItem == DisplayNames.Custom)
-            {
-                MainV2.DisplayConfiguration = MainV2.DisplayConfiguration.Custom();
-            }
-            Settings.Instance["displayview"] = MainV2.DisplayConfiguration.ConvertToString();
         }
 
         private void CHK_AutoParamCommit_CheckedChanged(object sender, EventArgs e)
